@@ -4,8 +4,8 @@
             <!-- tabindex="-1" is the stack's fallback focus target when the modal
                  holds no focusable content — see modalStack focus confinement. -->
             <div ref="windowEl" class="Modal__window" role="dialog" aria-modal="true" :aria-label="title" tabindex="-1" @touchstart="onTouchStart" @touchmove="onTouchMove" @touchend="onTouchEnd" @touchcancel="resetDrag">
-                <!-- Titled header with an explicit close — the sheet idiom
-                     (F14): every modal states what it is and how to leave. -->
+                <!-- Titled header with an explicit close, as a bottom sheet has:
+                     every modal states what it is and how to leave. -->
                 <div v-if="title" class="Modal__header">
                     <span class="Modal__title">{{ title }}</span>
                     <button class="Modal__toolbar-btn close" :aria-label="messages.close" @click="onCancel" />
@@ -115,9 +115,9 @@ onMounted(() => {
 })
 onUnmounted(() => unregister())
 
-// The teleported root element, for hosts that need to attach native listeners
-// to the modal surface (e.g. Gallery's swipe handling), and the window, for
-// hosts that size it by its content (Gallery).
+// The teleported root element, for a parent that attaches native listeners to
+// the modal surface (Lightbox's swipe handling), and the window, for a parent
+// that sizes it by its content (Lightbox).
 const rootEl = ref<HTMLElement | null>(null)
 const windowEl = ref<HTMLElement | null>(null)
 defineExpose({ rootEl, windowEl })
@@ -211,7 +211,7 @@ const onTouchEnd = (): void => {
 
     // Narrow viewports get the bottom-sheet presentation: full-width window
     // pinned to the bottom edge, rounded top corners, internal scroll. One
-    // rule here converts every modal in the app to the mobile idiom (F14).
+    // rule here turns every modal into a bottom sheet on narrow viewports.
     @include respond-below('narrow') {
         align-items: flex-end;
 

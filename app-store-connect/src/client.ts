@@ -7,10 +7,12 @@
 import { createPrivateKey, sign } from 'node:crypto'
 import { ApiResponseError, bearerRequest, type ApiRequestInit, type ClientOptions } from '@greendrake/util'
 import { readings } from './readings'
-import type { App, AppInfo, AppStoreReviewDetail, AppStoreVersion, BetaGroup, BetaTester, Build, BuildBetaDetail, BuildBundle, BuildBundleFileSize, BundleId, Capability, Certificate, Credentials, Device, LocalizationLevel, Localizations, Page, Platform, PreReleaseVersion, Profile, Relationship, Resource, ReviewSubmission, ReviewSubmissionItem, Single } from './types'
+import type { App, AppInfo, AppStoreReviewDetail, AppStoreVersion, BetaBuildLocalization, BetaGroup, BetaTester, Build, BuildBetaDetail, BuildBundle, BuildBundleFileSize, BuildQuery, BundleId, Capability, Certificate, CiBuildAction, CiBuildRun, CiProduct, CiWorkflow, Credentials, Device, LocalizationKind, Localizations, Page, Platform, PreReleaseVersion, Profile, Relationship, Resource, ReviewSubmission, ReviewSubmissionItem, ScmGitReference, Single } from './types'
 
 const API = 'https://api.appstoreconnect.apple.com'
 const TOKEN_LIFETIME_SECONDS = 300
+// The most companions of an included to-many Apple links per resource.
+const INCLUDED_LIMIT = '50'
 
 const segment = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64url')
 
@@ -21,33 +23,84 @@ export const toOneId = (relationship: Relationship | undefined): string | null =
     return data && !Array.isArray(data) ? data.id : null
 }
 
-// The included companions of one type, looked up by a resource's to-one
-// relationship to them — null when it points at none.
-export const includedBy = <I>(page: Page<unknown, I>, type: string) => {
-    const byId = new Map(page.included.filter(r => r.type === type).map(r => [r.id, r]))
-    return (relationship: Relationship | undefined): Resource<I> | null => byId.get(toOneId(relationship) ?? '') ?? null
-}
-
 // The ids a to-many linkage points at — none when the relationship is empty or
-// was not asked for.
+// was not asked for. Apple links at most `limit[<relationship>]` of an included
+// to-many's companions and leaves out the rest without a word, so a linkage
+// that reaches the limit it reports may have lost some, and throws, as does
+// one that links any and reports no limit. An empty linkage has lost none,
+// whatever it reports.
 export const toManyIds = (relationship: Relationship | undefined): string[] => {
     const data = relationship?.data
-    return Array.isArray(data) ? data.map(linkage => linkage.id) : []
+    if (!Array.isArray(data) || data.length === 0) return []
+    const paging = relationship?.meta?.paging
+    if (!paging) throw new Error(`a to-many relationship links ${data.length} companions and reports no limit, so whether it links them all is unknown`)
+    if (data.length >= paging.limit) throw new Error(`a to-many relationship links ${data.length} companions, its limit, and may have lost more: include it with a higher limit[<relationship>]`)
+    return data.map(linkage => linkage.id)
+}
+
+// The included companions of one type, looked up by a resource's relationship
+// to them. `included` holds every type an `include` asked for in one flat
+// list, so the companions' attributes are named here, as `C`, beside the type
+// that picks them out. A linkage to a companion the page does not carry
+// throws: the answer contradicts itself.
+export const includedBy = <C>(page: Page<unknown, unknown>, type: string) => {
+    const byId = new Map(page.included.filter(r => r.type === type).map(r => [r.id, r as Resource<C>]))
+    const companion = (id: string): Resource<C> => {
+        const found = byId.get(id)
+        if (!found) throw new Error(`the page includes no ${type} ${id}`)
+        return found
+    }
+    return {
+        // The companion a to-one relationship points at, or null when it
+        // points at none.
+        one: (relationship: Relationship | undefined): Resource<C> | null => {
+            const id = toOneId(relationship)
+            return id === null ? null : companion(id)
+        },
+        // The companions a to-many relationship points at, in its order.
+        many: (relationship: Relationship | undefined): Resource<C>[] => toManyIds(relationship).map(companion)
+    }
+}
+
+// A companion the client takes every resource of its kind to carry. An answer
+// without it is one the client does not know, and throws.
+const present = <C>(companion: C | null, absence: string): C => {
+    if (companion === null) throw new Error(absence)
+    return companion
 }
 
 // One page of a collection as the API answers it: `included` only where
 // `include` asked for something, and the cursor to the next page, if any.
 type PageAnswer<A, I> = Omit<Page<A, I>, 'included'> & { included?: Resource<I>[]; links: { next?: string } }
 
+// One resource as the API answers it, with the `included` an `include` asked
+// for, where there is any.
+type SingleAnswer<A, I> = Single<A> & { included?: Resource<I>[] }
+
 // A relationship as the API wants it stated on a write.
 const one = (type: string, id: string) => ({ data: { type, id } })
 const many = (type: string, ids: string[]) => ({ data: ids.map(id => ({ type, id })) })
 
-// Each localization level's parent: the resource type it is listed under and
+// Each kind of localization's parent: the resource type it is listed under and
 // the relationship it names that parent by.
-const PARENTS: Record<LocalizationLevel, { relationship: string; type: string }> = {
+const PARENTS: Record<LocalizationKind, { relationship: string; type: string }> = {
     appInfoLocalizations: { relationship: 'appInfo', type: 'appInfos' },
-    appStoreVersionLocalizations: { relationship: 'appStoreVersion', type: 'appStoreVersions' }
+    appStoreVersionLocalizations: { relationship: 'appStoreVersion', type: 'appStoreVersions' },
+    betaBuildLocalizations: { relationship: 'build', type: 'builds' }
+}
+
+// The relationship naming the branch or tag a run built, which a run is read
+// including.
+const RUN_SOURCE = 'sourceBranchOrTag'
+
+// A run with the branch or tag it built, read from the page that included it.
+// A run answered without one throws.
+const sourceOf = (page: Page<CiBuildRun, unknown>) => {
+    const reference = includedBy<ScmGitReference>(page, 'scmGitReferences')
+    return (run: Page<CiBuildRun>['data'][number]) => ({
+        ...run,
+        sourceBranchOrTag: present(reference.one(run.relationships?.[RUN_SOURCE]), `run ${run.id} has no source branch or tag`).attributes
+    })
 }
 
 // The authorised round trips every call is made of, closed over one key and
@@ -83,25 +136,29 @@ const transport = (credentials: Credentials, options: ClientOptions) => {
     return {
         request,
 
-        // Every page of a collection. Apple pages them, and a team that had
-        // registered a lot of devices would silently lose the tail without
-        // following the cursor. 200 a page is the maximum every collection the
-        // client's own calls read documents, top-level and related-resource
-        // alike; `params` naming a `limit` replaces it. The `/relationships/…`
-        // linkage endpoints are a different kind of resource and are never
-        // listed from; companions are reached through `include` instead.
-        list: async <A, I = Record<string, unknown>>(path: string, params: Record<string, string> = {}): Promise<Page<A, I>> => {
+        // Every page of a collection, or its first `count` resources. Apple
+        // pages them, and a team that had registered a lot of devices would
+        // silently lose the tail without following the cursor. 200 a page is
+        // the maximum every collection the client's own calls read documents,
+        // top-level and related-resource alike; `params` naming a `limit`
+        // replaces it. A `count` asks for pages no bigger than itself, and
+        // stops following the cursor once it holds that many: the first, in
+        // the order `params` sorts them. The `/relationships/…` linkage
+        // endpoints are a different kind of resource and are never listed
+        // from; companions are reached through `include` instead.
+        list: async <A, I = Record<string, unknown>>(path: string, params: Record<string, string> = {}, count = Infinity): Promise<Page<A, I>> => {
             // The query is `params`: one in the path would be run into the
             // `?` that `params` follows, and read by Apple as a value.
             if (path.includes('?')) throw new Error(`list takes its query as params, not in the path: ${path}`)
             const collected: Page<A, I> = { data: [], included: [] }
-            let next: string | undefined = `${API}${path}?${new URLSearchParams({ limit: '200', ...params }).toString()}`
-            while (next) {
+            let next: string | undefined = `${API}${path}?${new URLSearchParams({ limit: String(Math.min(count, 200)), ...params }).toString()}`
+            while (next && collected.data.length < count) {
                 const page: PageAnswer<A, I> = await call<PageAnswer<A, I>>(next)
                 collected.data.push(...page.data)
                 collected.included.push(...(page.included ?? []))
                 next = page.links.next
             }
+            collected.data.splice(count)
             return collected
         },
 
@@ -124,282 +181,324 @@ const transport = (credentials: Credentials, options: ClientOptions) => {
 export type Transport = ReturnType<typeof transport>
 
 // Every call of the API, over one transport.
-const endpoints = ({ request, list, getOrAbsent }: Transport) => ({
-    // The record of a bundle id's app, or null when there is none. Records
-    // are readable but not creatable — /v1/apps has no POST, so one is made
-    // in App Store Connect and everything here works against it afterwards.
-    findApp: async (bundleId: string): Promise<Resource<App> | null> => (await list<App>('/v1/apps', { 'filter[bundleId]': bundleId })).data[0] ?? null,
+const endpoints = ({ request, list, getOrAbsent }: Transport) => {
+    // Builds newest first, so a just-finished upload heads the list, each with
+    // what a tester sees of it: the marketing-version train it was uploaded
+    // under (a build number alone says nothing about which version it belongs
+    // to), its beta detail, and its What to Test by locale. `processingState`
+    // only says Apple finished ingesting a build; its beta detail says whether
+    // anything still stands between it and a tester's device. A build
+    // answered without its beta detail throws.
+    const testerBuilds = async (path: string, params: Record<string, string> = {}, count?: number) => {
+        const page = await list<Build>(
+            path,
+            {
+                ...params,
+                sort: '-uploadedDate',
+                include: 'preReleaseVersion,buildBetaDetail,betaBuildLocalizations',
+                'limit[betaBuildLocalizations]': INCLUDED_LIMIT
+            },
+            count
+        )
+        const train = includedBy<PreReleaseVersion>(page, 'preReleaseVersions')
+        const betaDetail = includedBy<BuildBetaDetail>(page, 'buildBetaDetails')
+        const whatToTest = includedBy<BetaBuildLocalization>(page, 'betaBuildLocalizations')
+        return page.data.map(build => ({
+            ...build,
+            train: train.one(build.relationships?.['preReleaseVersion'])?.attributes.version ?? null,
+            betaDetail: present(betaDetail.one(build.relationships?.['buildBetaDetail']), `build ${build.id} has no beta detail`).attributes,
+            whatToTest: Object.fromEntries(whatToTest.many(build.relationships?.['betaBuildLocalizations']).map(({ attributes: { locale, whatsNew } }) => [locale, whatsNew]))
+        }))
+    }
 
-    // Capabilities come back with the identifiers rather than one request
-    // each: the per-bundle relationship endpoint cannot be paged.
-    listBundleIds: () => list<BundleId, Capability>('/v1/bundleIds', { include: 'bundleIdCapabilities' }),
+    return {
+        // The record of a bundle id's app, or null when there is none. Records
+        // are readable but not creatable — /v1/apps has no POST, so one is made
+        // in App Store Connect and everything here works against it afterwards.
+        findApp: async (bundleId: string): Promise<Resource<App> | null> => (await list<App>('/v1/apps', { 'filter[bundleId]': bundleId })).data[0] ?? null,
 
-    // Newest first, so a just-finished upload heads the list. Each build
-    // carries the marketing-version train it was uploaded under, read from
-    // its to-one preReleaseVersion: a build number alone says nothing about
-    // which version it belongs to.
-    listBuilds: async (appKey: string) => {
-        const page = await list<Build, PreReleaseVersion>('/v1/builds', {
-            'filter[app]': appKey,
-            sort: '-uploadedDate',
-            include: 'preReleaseVersion'
-        })
-        const train = includedBy(page, 'preReleaseVersions')
-        return page.data.map(build => ({ ...build, train: train(build.relationships?.['preReleaseVersion'])?.attributes.version ?? null }))
-    },
+        // Capabilities come back with the identifiers rather than one request
+        // each: the per-bundle relationship endpoint cannot be paged.
+        listBundleIds: () => list<BundleId, Capability>('/v1/bundleIds', { include: 'bundleIdCapabilities', 'limit[bundleIdCapabilities]': INCLUDED_LIMIT }),
 
-    // Whether a build is actually offerable to testers. `processingState`
-    // only says Apple finished ingesting it; this says whether anything
-    // still stands between it and a tester's device.
-    buildBetaState: async (buildKey: string) => (await list<BuildBetaDetail>('/v1/buildBetaDetails', { 'filter[build]': buildKey })).data,
+        // The app's builds, expired, unexpired or both, and every one of them or
+        // the newest `count`.
+        listBuilds: (appKey: string, { expired, count }: BuildQuery = {}) => testerBuilds('/v1/builds', { 'filter[app]': appKey, ...(expired === undefined ? {} : { 'filter[expired]': String(expired) }) }, count),
 
-    // The groups a tester has to be *in*. Being an App Store Connect user
-    // with access to the app grants no TestFlight build.
-    listBetaGroups: async (appKey: string) => (await list<BetaGroup>('/v1/betaGroups', { 'filter[app]': appKey })).data,
+        // The groups a tester has to be *in*. Being an App Store Connect user
+        // with access to the app grants no TestFlight build.
+        listBetaGroups: async (appKey: string) => (await list<BetaGroup>('/v1/betaGroups', { 'filter[app]': appKey })).data,
 
-    listBetaTesters: async (groupKey: string) => (await list<BetaTester>(`/v1/betaGroups/${groupKey}/betaTesters`)).data,
+        listBetaTesters: async (groupKey: string) => (await list<BetaTester>(`/v1/betaGroups/${groupKey}/betaTesters`)).data,
 
-    listCertificates: async () => (await list<Certificate>('/v1/certificates')).data,
+        listCertificates: async () => (await list<Certificate>('/v1/certificates')).data,
 
-    listDevices: async () => (await list<Device>('/v1/devices')).data,
+        listDevices: async () => (await list<Device>('/v1/devices')).data,
 
-    // profileContent is the profile itself, base64'd. Naming the fields is
-    // what guarantees it arrives: Apple may omit heavy attributes from a
-    // collection otherwise.
-    listProfiles: async () => (await list<Profile>('/v1/profiles', { 'fields[profiles]': 'name,profileType,profileState,uuid,expirationDate,profileContent' })).data,
+        // profileContent is the profile itself, base64'd. Naming the fields is
+        // what guarantees it arrives: Apple may omit heavy attributes from a
+        // collection otherwise.
+        listProfiles: async () => (await list<Profile>('/v1/profiles', { 'fields[profiles]': 'name,profileType,profileState,uuid,expirationDate,profileContent' })).data,
 
-    createBundleId: async (identifier: string, name: string, platform: string) =>
-        (
-            await request<Single<BundleId>>('/v1/bundleIds', {
-                method: 'POST',
-                json: {
-                    data: {
-                        type: 'bundleIds',
-                        attributes: {
-                            identifier,
-                            name,
-                            platform
+        createBundleId: async (identifier: string, name: string, platform: string) =>
+            (
+                await request<Single<BundleId>>('/v1/bundleIds', {
+                    method: 'POST',
+                    json: {
+                        data: {
+                            type: 'bundleIds',
+                            attributes: {
+                                identifier,
+                                name,
+                                platform
+                            }
                         }
                     }
-                }
-            })
-        ).data,
+                })
+            ).data,
 
-    enableCapability: async (bundleIdKey: string, capabilityType: string) =>
-        (
-            await request<Single<Capability>>('/v1/bundleIdCapabilities', {
-                method: 'POST',
-                json: {
-                    data: {
-                        type: 'bundleIdCapabilities',
-                        attributes: { capabilityType },
-                        relationships: { bundleId: one('bundleIds', bundleIdKey) }
-                    }
-                }
-            })
-        ).data,
-
-    registerDevice: async (name: string, udid: string, platform: string) =>
-        (
-            await request<Single<Device>>('/v1/devices', {
-                method: 'POST',
-                json: {
-                    data: {
-                        type: 'devices',
-                        attributes: {
-                            name,
-                            udid,
-                            platform
+        enableCapability: async (bundleIdKey: string, capabilityType: string) =>
+            (
+                await request<Single<Capability>>('/v1/bundleIdCapabilities', {
+                    method: 'POST',
+                    json: {
+                        data: {
+                            type: 'bundleIdCapabilities',
+                            attributes: { capabilityType },
+                            relationships: { bundleId: one('bundleIds', bundleIdKey) }
                         }
                     }
-                }
-            })
-        ).data,
+                })
+            ).data,
 
-    createProfile: async (name: string, profileType: string, bundleIdKey: string, certificateIds: string[], deviceIds: string[]) =>
-        (
-            await request<Single<Profile>>('/v1/profiles', {
-                method: 'POST',
-                json: {
-                    data: {
-                        type: 'profiles',
-                        attributes: { name, profileType },
-                        relationships: {
-                            bundleId: one('bundleIds', bundleIdKey),
-                            certificates: many('certificates', certificateIds),
-                            // A distribution profile takes no devices, and the
-                            // API refuses the relationship rather than
-                            // ignoring it.
-                            ...(deviceIds.length ? { devices: many('devices', deviceIds) } : {})
+        registerDevice: async (name: string, udid: string, platform: string) =>
+            (
+                await request<Single<Device>>('/v1/devices', {
+                    method: 'POST',
+                    json: {
+                        data: {
+                            type: 'devices',
+                            attributes: {
+                                name,
+                                udid,
+                                platform
+                            }
                         }
                     }
-                }
+                })
+            ).data,
+
+        createProfile: async (name: string, profileType: string, bundleIdKey: string, certificateIds: string[], deviceIds: string[]) =>
+            (
+                await request<Single<Profile>>('/v1/profiles', {
+                    method: 'POST',
+                    json: {
+                        data: {
+                            type: 'profiles',
+                            attributes: { name, profileType },
+                            relationships: {
+                                bundleId: one('bundleIds', bundleIdKey),
+                                certificates: many('certificates', certificateIds),
+                                // A distribution profile takes no devices, and the
+                                // API refuses the relationship rather than
+                                // ignoring it.
+                                ...(deviceIds.length ? { devices: many('devices', deviceIds) } : {})
+                            }
+                        }
+                    }
+                })
+            ).data,
+
+        deleteProfile: (profileKey: string) => request<null>(`/v1/profiles/${profileKey}`, { method: 'DELETE' }),
+
+        deleteBundleId: (bundleIdKey: string) => request<null>(`/v1/bundleIds/${bundleIdKey}`, { method: 'DELETE' }),
+
+        // Apple issues against a certificate request; the private key stays
+        // wherever it was generated, which is why a lost one cannot be
+        // recovered from the account.
+        createCertificate: async (csrContent: string, certificateType: string) => (await request<Single<Certificate>>('/v1/certificates', { method: 'POST', json: { data: { type: 'certificates', attributes: { csrContent, certificateType } } } })).data,
+
+        // Revocation is what Apple calls deleting a certificate: the resource
+        // goes, and the identity it names stops being accepted.
+        revokeCertificate: (certificateKey: string) => request<null>(`/v1/certificates/${certificateKey}`, { method: 'DELETE' }),
+
+        // Every App Store version of the app on a platform, optionally of one
+        // version string only, each with the build attached to it — null until
+        // one is. The record carries one per marketing version ever created, in
+        // whatever state each reached.
+        listAppStoreVersions: async (appKey: string, platform: Platform, versionString?: string) => {
+            const page = await list<AppStoreVersion, Build>(`/v1/apps/${appKey}/appStoreVersions`, {
+                'filter[platform]': platform,
+                include: 'build',
+                ...(versionString === undefined ? {} : { 'filter[versionString]': versionString })
             })
-        ).data,
+            const build = includedBy<Build>(page, 'builds')
+            return page.data.map(version => ({ ...version, build: build.one(version.relationships?.['build']) }))
+        },
 
-    deleteProfile: (profileKey: string) => request<null>(`/v1/profiles/${profileKey}`, { method: 'DELETE' }),
+        // What a build costs a device to download and to install, per device
+        // model and OS version — App Store Connect's App File Sizes. Those are
+        // its app bundle's: an App Clip or a watch app the build carries is
+        // sized apart.
+        buildFileSizes: async (buildKey: string) => {
+            const { included = [] } = await request<SingleAnswer<Build, BuildBundle>>(`/v1/builds/${buildKey}?include=buildBundles`)
+            const app = included.find(r => r.type === 'buildBundles' && r.attributes.bundleType === 'APP')
+            if (!app) throw new Error(`build ${buildKey} carries no app bundle`)
+            return (await list<BuildBundleFileSize>(`/v1/buildBundles/${app.id}/buildBundleFileSizes`)).data.map(r => r.attributes)
+        },
 
-    deleteBundleId: (bundleIdKey: string) => request<null>(`/v1/bundleIds/${bundleIdKey}`, { method: 'DELETE' }),
+        createAppStoreVersion: async (appKey: string, platform: Platform, versionString: string, releaseType: string) =>
+            (
+                await request<Single<AppStoreVersion>>('/v1/appStoreVersions', {
+                    method: 'POST',
+                    json: {
+                        data: {
+                            type: 'appStoreVersions',
+                            attributes: {
+                                platform,
+                                versionString,
+                                releaseType
+                            },
+                            relationships: { app: one('apps', appKey) }
+                        }
+                    }
+                })
+            ).data,
 
-    // Apple issues against a certificate request; the private key stays
-    // wherever it was generated, which is why a lost one cannot be
-    // recovered from the account.
-    createCertificate: async (csrContent: string, certificateType: string) => (await request<Single<Certificate>>('/v1/certificates', { method: 'POST', json: { data: { type: 'certificates', attributes: { csrContent, certificateType } } } })).data,
+        updateReleaseType: async (versionKey: string, releaseType: string) =>
+            (
+                await request<Single<AppStoreVersion>>(`/v1/appStoreVersions/${versionKey}`, {
+                    method: 'PATCH',
+                    json: {
+                        data: {
+                            type: 'appStoreVersions',
+                            id: versionKey,
+                            attributes: { releaseType }
+                        }
+                    }
+                })
+            ).data,
 
-    // Revocation is what Apple calls deleting a certificate: the resource
-    // goes, and the identity it names stops being accepted.
-    revokeCertificate: (certificateKey: string) => request<null>(`/v1/certificates/${certificateKey}`, { method: 'DELETE' }),
+        attachBuild: (versionKey: string, buildKey: string) => request<null>(`/v1/appStoreVersions/${versionKey}/relationships/build`, { method: 'PATCH', json: one('builds', buildKey) }),
 
-    // Every App Store version of the app on a platform, optionally of one
-    // version string only, each with the build attached to it — null until
-    // one is. The record carries one per marketing version ever created, in
-    // whatever state each reached.
-    listAppStoreVersions: async (appKey: string, platform: Platform, versionString?: string) => {
-        const page = await list<AppStoreVersion, Build>(`/v1/apps/${appKey}/appStoreVersions`, {
-            'filter[platform]': platform,
-            include: 'build',
-            ...(versionString === undefined ? {} : { 'filter[versionString]': versionString })
-        })
-        const build = includedBy(page, 'builds')
-        return page.data.map(version => ({ ...version, build: build(version.relationships?.['build']) }))
-    },
+        listAppInfos: async (appKey: string) => (await list<AppInfo>(`/v1/apps/${appKey}/appInfos`)).data,
 
-    // What a build costs a device to download and to install, per device
-    // model and OS version — App Store Connect's App File Sizes. Those are
-    // its app bundle's: an App Clip or a watch app the build carries is
-    // sized apart.
-    buildFileSizes: async (buildKey: string) => {
-        const { included = [] } = await request<Single<Build> & { included?: Resource<BuildBundle>[] }>(`/v1/builds/${buildKey}?include=buildBundles`)
-        const app = included.find(r => r.type === 'buildBundles' && r.attributes.bundleType === 'APP')
-        if (!app) throw new Error(`build ${buildKey} carries no app bundle`)
-        return (await list<BuildBundleFileSize>(`/v1/buildBundles/${app.id}/buildBundleFileSizes`)).data.map(r => r.attributes)
-    },
+        listLocalizations: async <K extends LocalizationKind>(kind: K, parentKey: string) => (await list<Localizations[K]>(`/v1/${PARENTS[kind].type}/${parentKey}/${kind}`)).data,
 
-    createAppStoreVersion: async (appKey: string, platform: Platform, versionString: string, releaseType: string) =>
-        (
-            await request<Single<AppStoreVersion>>('/v1/appStoreVersions', {
+        createLocalization: async <K extends LocalizationKind>(kind: K, parentKey: string, attributes: Partial<Localizations[K]> & { locale: string }) =>
+            (
+                await request<Single<Localizations[K]>>(`/v1/${kind}`, {
+                    method: 'POST',
+                    json: {
+                        data: {
+                            type: kind,
+                            attributes,
+                            relationships: { [PARENTS[kind].relationship]: one(PARENTS[kind].type, parentKey) }
+                        }
+                    }
+                })
+            ).data,
+
+        updateLocalization: async <K extends LocalizationKind>(kind: K, localizationKey: string, attributes: Partial<Localizations[K]>) =>
+            (
+                await request<Single<Localizations[K]>>(`/v1/${kind}/${localizationKey}`, {
+                    method: 'PATCH',
+                    json: {
+                        data: {
+                            type: kind,
+                            id: localizationKey,
+                            attributes
+                        }
+                    }
+                })
+            ).data,
+
+        deleteLocalization: (kind: LocalizationKind, localizationKey: string) => request<null>(`/v1/${kind}/${localizationKey}`, { method: 'DELETE' }),
+
+        // The reviewer-facing details of a version, or null when it has none
+        // yet.
+        reviewDetail: async (versionKey: string): Promise<AppStoreReviewDetail | null> => (await getOrAbsent<AppStoreReviewDetail>(`/v1/appStoreVersions/${versionKey}/appStoreReviewDetail`))?.attributes ?? null,
+
+        // Submissions are per app and platform, and only one may be open at a
+        // time; the API refuses a second.
+        listReviewSubmissions: async (appKey: string, platform: Platform, state: string) => (await list<ReviewSubmission>(`/v1/apps/${appKey}/reviewSubmissions`, { 'filter[platform]': platform, 'filter[state]': state })).data,
+
+        createReviewSubmission: async (appKey: string, platform: Platform) =>
+            (
+                await request<Single<ReviewSubmission>>('/v1/reviewSubmissions', {
+                    method: 'POST',
+                    json: {
+                        data: {
+                            type: 'reviewSubmissions',
+                            attributes: { platform },
+                            relationships: { app: one('apps', appKey) }
+                        }
+                    }
+                })
+            ).data,
+
+        // Each item with the App Store version it carries, which is what says
+        // whether a version is already in an open submission — an open one can
+        // hold other kinds of item (an in-app purchase, an app event), and "it
+        // has items" says nothing.
+        listReviewSubmissionItems: async (submissionKey: string) =>
+            (await list<ReviewSubmissionItem>(`/v1/reviewSubmissions/${submissionKey}/items`, { include: 'appStoreVersion' })).data.map(item => ({
+                ...item,
+                appStoreVersionId: toOneId(item.relationships?.['appStoreVersion'])
+            })),
+
+        addReviewSubmissionItem: (submissionKey: string, versionKey: string) =>
+            request<unknown>('/v1/reviewSubmissionItems', {
                 method: 'POST',
                 json: {
                     data: {
-                        type: 'appStoreVersions',
-                        attributes: {
-                            platform,
-                            versionString,
-                            releaseType
-                        },
-                        relationships: { app: one('apps', appKey) }
+                        type: 'reviewSubmissionItems',
+                        relationships: { reviewSubmission: one('reviewSubmissions', submissionKey), appStoreVersion: one('appStoreVersions', versionKey) }
                     }
                 }
-            })
-        ).data,
+            }),
 
-    updateReleaseType: async (versionKey: string, releaseType: string) =>
-        (
-            await request<Single<AppStoreVersion>>(`/v1/appStoreVersions/${versionKey}`, {
-                method: 'PATCH',
-                json: {
-                    data: {
-                        type: 'appStoreVersions',
-                        id: versionKey,
-                        attributes: { releaseType }
+        submitReview: async (submissionKey: string) =>
+            (
+                await request<Single<ReviewSubmission>>(`/v1/reviewSubmissions/${submissionKey}`, {
+                    method: 'PATCH',
+                    json: {
+                        data: {
+                            type: 'reviewSubmissions',
+                            id: submissionKey,
+                            attributes: { submitted: true }
+                        }
                     }
-                }
-            })
-        ).data,
+                })
+            ).data,
 
-    attachBuild: (versionKey: string, buildKey: string) => request<null>(`/v1/appStoreVersions/${versionKey}/relationships/build`, { method: 'PATCH', json: one('builds', buildKey) }),
+        // The app's Xcode Cloud product, or null when it has none.
+        findCiProduct: (appKey: string) => getOrAbsent<CiProduct>(`/v1/apps/${appKey}/ciProduct`),
 
-    listAppInfos: async (appKey: string) => (await list<AppInfo>(`/v1/apps/${appKey}/appInfos`)).data,
+        listCiWorkflows: async (productKey: string) => (await list<CiWorkflow>(`/v1/ciProducts/${productKey}/workflows`)).data,
 
-    listLocalizations: async <L extends LocalizationLevel>(level: L, parentKey: string) => (await list<Localizations[L]>(`/v1/${PARENTS[level].type}/${parentKey}/${level}`)).data,
+        // A workflow's runs newest first, every one of them or the newest
+        // `count`, each with the branch or tag it built. No query filters runs
+        // by commit or by tag, so the run of a push is found among the newest.
+        listCiBuildRuns: async (workflowKey: string, count?: number) => {
+            const page = await list<CiBuildRun>(`/v1/ciWorkflows/${workflowKey}/buildRuns`, { sort: '-number', include: RUN_SOURCE }, count)
+            return page.data.map(sourceOf(page))
+        },
 
-    createLocalization: async <L extends LocalizationLevel>(level: L, parentKey: string, attributes: Partial<Localizations[L]> & { locale: string }) =>
-        (
-            await request<Single<Localizations[L]>>(`/v1/${level}`, {
-                method: 'POST',
-                json: {
-                    data: {
-                        type: level,
-                        attributes,
-                        relationships: { [PARENTS[level].relationship]: one(PARENTS[level].type, parentKey) }
-                    }
-                }
-            })
-        ).data,
+        // One run, as listCiBuildRuns answers a run.
+        ciBuildRun: async (runKey: string) => {
+            const { data, included = [] } = await request<SingleAnswer<CiBuildRun, ScmGitReference>>(`/v1/ciBuildRuns/${runKey}?include=${RUN_SOURCE}`)
+            return sourceOf({ data: [data], included })(data)
+        },
 
-    updateLocalization: async <L extends LocalizationLevel>(level: L, localizationKey: string, attributes: Partial<Localizations[L]>) =>
-        (
-            await request<Single<Localizations[L]>>(`/v1/${level}/${localizationKey}`, {
-                method: 'PATCH',
-                json: {
-                    data: {
-                        type: level,
-                        id: localizationKey,
-                        attributes
-                    }
-                }
-            })
-        ).data,
+        // Each action with its own progress and outcome: which of a failed run's
+        // actions failed.
+        listCiBuildActions: async (runKey: string) => (await list<CiBuildAction>(`/v1/ciBuildRuns/${runKey}/actions`)).data,
 
-    deleteLocalization: (level: LocalizationLevel, localizationKey: string) => request<null>(`/v1/${level}/${localizationKey}`, { method: 'DELETE' }),
-
-    // The reviewer-facing details of a version, or null when it has none
-    // yet.
-    reviewDetail: async (versionKey: string): Promise<AppStoreReviewDetail | null> => (await getOrAbsent<AppStoreReviewDetail>(`/v1/appStoreVersions/${versionKey}/appStoreReviewDetail`))?.attributes ?? null,
-
-    // Submissions are per app and platform, and only one may be open at a
-    // time; the API refuses a second.
-    listReviewSubmissions: async (appKey: string, platform: Platform, state: string) => (await list<ReviewSubmission>(`/v1/apps/${appKey}/reviewSubmissions`, { 'filter[platform]': platform, 'filter[state]': state })).data,
-
-    createReviewSubmission: async (appKey: string, platform: Platform) =>
-        (
-            await request<Single<ReviewSubmission>>('/v1/reviewSubmissions', {
-                method: 'POST',
-                json: {
-                    data: {
-                        type: 'reviewSubmissions',
-                        attributes: { platform },
-                        relationships: { app: one('apps', appKey) }
-                    }
-                }
-            })
-        ).data,
-
-    // Each item with the App Store version it carries, which is what says
-    // whether a version is already in an open submission — an open one can
-    // hold other kinds of item (an in-app purchase, an app event), and "it
-    // has items" says nothing.
-    listReviewSubmissionItems: async (submissionKey: string) =>
-        (await list<ReviewSubmissionItem>(`/v1/reviewSubmissions/${submissionKey}/items`, { include: 'appStoreVersion' })).data.map(item => ({
-            ...item,
-            appStoreVersionId: toOneId(item.relationships?.['appStoreVersion'])
-        })),
-
-    addReviewSubmissionItem: (submissionKey: string, versionKey: string) =>
-        request<unknown>('/v1/reviewSubmissionItems', {
-            method: 'POST',
-            json: {
-                data: {
-                    type: 'reviewSubmissionItems',
-                    relationships: { reviewSubmission: one('reviewSubmissions', submissionKey), appStoreVersion: one('appStoreVersions', versionKey) }
-                }
-            }
-        }),
-
-    submitReview: async (submissionKey: string) =>
-        (
-            await request<Single<ReviewSubmission>>(`/v1/reviewSubmissions/${submissionKey}`, {
-                method: 'PATCH',
-                json: {
-                    data: {
-                        type: 'reviewSubmissions',
-                        id: submissionKey,
-                        attributes: { submitted: true }
-                    }
-                }
-            })
-        ).data
-})
+        // The builds a run uploaded, as listBuilds answers a build.
+        listCiBuildRunBuilds: (runKey: string) => testerBuilds(`/v1/ciBuildRuns/${runKey}/builds`)
+    }
+}
 
 export type Endpoints = ReturnType<typeof endpoints>
 

@@ -36,6 +36,10 @@ const defaults = {
     selectOption: 'Select an option',
     // The accessible name of InfoTip's mark; what it explains is the tooltip.
     aboutThis: 'About this',
+    // The accessible names of Lightbox's (and so Gallery's) buttons stepping to
+    // the previous and the next item.
+    previous: 'Previous',
+    next: 'Next',
     // The accessible names of ThumbnailGrid's pager controls: its buttons, its
     // slider and its field.
     firstPage: 'First page',
@@ -59,9 +63,9 @@ export type UiMessages = typeof defaults
 
 export const { messages, configure: configureUiMessages } = configurableMessages(defaults)
 
-// This package's strings as a host's i18n setup hands them over: read from the
-// host catalogue's `ui` namespace, under these keys, with {seconds} left for
-// the countdown to fill.
+// This package's strings, described for an i18n layer that loads translations
+// into packages: read from the `ui` section of the app's message catalogue,
+// under these keys, with {seconds} left for the countdown to fill.
 export const uiStrings = {
     namespace: 'ui',
     messages,

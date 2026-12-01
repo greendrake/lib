@@ -1,21 +1,8 @@
 <script lang="ts">
 import type { Directive } from 'vue'
+import type { TreeNode, TreeNodeId } from './treeStore'
 
-// Node shape (whatever the loader returns) must carry at least:
-//   - [idField]    (default 'key')   — unique string/number id
-//   - [labelField] (default 'title') — display text
-//   - expandable                     — whether it has children to load
-export interface TreeNode {
-    expandable: boolean
-    [key: string]: unknown
-}
-
-export type TreeNodeId = string | number
-
-// loader(parentId | null) => Promise<TreeNode[]>  (null → root level)
-export type TreeLoader = (parentId: TreeNodeId | null) => Promise<TreeNode[]>
-
-/** One place a node shows: under a parent, or at the root level (null). A node with two parents shows twice. */
+/** One place a node shows: under a parent, or at the top level (null). A node with two parents shows twice. */
 export interface TreeOccurrence {
     node: TreeNodeId
     parent: TreeNodeId | null
@@ -64,29 +51,35 @@ const vSelectOnMount: Directive<HTMLInputElement> = {
 }
 </script>
 <script setup lang="ts">
-// Generic lazy tree. Children are loaded on demand via `loader` and cached per
-// node; expanding/collapsing only re-walks the cache. The whole tree is rendered
-// as one flat list of the currently-visible nodes (each carrying its depth), so
-// selection is a flat, index-addressable problem handled by the shared
-// useSelection composable — the same one the data table uses: click = single,
-// shift = range, ctrl/cmd = toggle, the arrows move the cursor (shift
-// extending the range), ctrl/cmd+A selects all; there are no checkboxes. The
-// selected node ids are exposed as a v-model array.
+// Generic lazy tree over a TreeStore, which holds its nodes and loaded levels:
+// children load into the store on demand, and expanding/collapsing only
+// re-walks what it holds. The view keeps its own state alone — what is
+// expanded, selected, edited, dragged. The tree shows the store's root level,
+// or, given `root`, that node alone at the top, held by the store. The whole
+// tree is rendered as one flat list of the currently-visible nodes (each
+// carrying its depth), so selection is a flat, index-addressable problem
+// handled by the shared useSelection composable: click = single, shift = range,
+// ctrl/cmd = toggle, the arrows move the cursor (shift extending the range),
+// ctrl/cmd+A selects all; there are no checkboxes. The selected node ids are
+// exposed as a v-model array; those the store no longer holds leave it, and the
+// expanded ones.
 //
 // A node may have several parents: it then shows under each, every row keyed
-// by its path from the root, while the children cache, expansion and selection
-// stay per node. The cursor's row is the focused occurrence — which node, under
-// which parent. With `draggable`, a row dropped on another emits `move`. With
-// `dropType`, a drag from elsewhere carrying that type drops onto a row,
-// emitting `drop`. With onRename, a double-clicked label turns into an input;
-// with onAddChild, addChild() opens one for a new child.
-import { ref, computed, reactive, onMounted, nextTick } from 'vue'
+// by its path from the top, while its loaded children, expansion and
+// selection stay per node. The cursor's row is the focused occurrence — which
+// node, under which parent. With `draggable`, a row dropped on another emits
+// `move`. With `dropType`, a drag from elsewhere carrying that type drops onto
+// a row, emitting `drop`. With onRename, a double-clicked label turns into an
+// input; with onAddChild, addChild() opens one for a new child.
+import { ref, computed, reactive, onMounted, nextTick, watch } from 'vue'
+import type { TreeStore } from './treeStore'
 import useSelection from './useSelection'
 
 const props = withDefaults(
     defineProps<{
-        loader: TreeLoader
-        idField?: string
+        store: TreeStore
+        /** The node shown alone at the top; absent: the store's root level. */
+        root?: TreeNodeId
         labelField?: string
         /** The field a rename edits; the label's by default. */
         editField?: string
@@ -100,7 +93,7 @@ const props = withDefaults(
         onAddChild?: (parent: TreeNodeId, value: string) => Promise<void>
     }>(),
     {
-        idField: 'key',
+        root: undefined,
         labelField: 'title',
         multiSelect: true,
         draggable: false
@@ -117,12 +110,16 @@ const emit = defineEmits<{
 
 const selected = defineModel<TreeNodeId[]>('selected', { default: () => [] })
 
-const roots = ref<TreeNode[]>([])
-const loading = ref(false)
-// id -> child node[]; presence means "already loaded".
-const childrenCache = reactive(new Map<TreeNodeId, TreeNode[]>())
 const expanded = reactive(new Set<TreeNodeId>())
-const childLoading = reactive(new Set<TreeNodeId>())
+
+// The top level: the root level, or the root alone once the store holds it.
+const top = computed<TreeNode[]>(() => {
+    if (props.root === undefined) return props.store.level(null) ?? []
+    const node = props.store.node(props.root)
+    return node ? [node] : []
+})
+// Waiting for the top level: the root level loading, or the root not held yet.
+const waiting = computed(() => (props.root === undefined ? props.store.loading(null) : !props.store.node(props.root)))
 
 // The row whose input shows — a node's being renamed, or a new child's —
 // pending while the consumer saves it.
@@ -139,8 +136,9 @@ const editing = ref<{ key: string; pending: boolean } | null>(null)
 // (rightmost) column is the elbow: '├' when more siblings follow, '└' when last.
 // A new child's input closes its level, after the nodes.
 //
-// A node's loaded children are authoritative for whether it expands: a reload
-// that empties or fills its list outdates the flag its parent's load carried.
+// A node's loaded children are authoritative for whether it expands: a
+// refresh that empties or fills its level outdates the flag its parent's load
+// carried.
 const rows = computed(() => {
     const out: (NodeRow | NewRow)[] = []
     const walk = (nodes: TreeNode[], parent: NodeRow | null, ancestorVerticals: boolean[]) => {
@@ -153,8 +151,8 @@ const rows = computed(() => {
             return guides
         }
         nodes.forEach((node, idx) => {
-            const id = node[props.idField] as TreeNodeId
-            const children = childrenCache.get(id)
+            const id = props.store.idOf(node)
+            const children = props.store.level(id)
             const row: NodeRow = {
                 key: pathKey(parent?.key ?? null, id),
                 id,
@@ -178,7 +176,7 @@ const rows = computed(() => {
             })
         }
     }
-    walk(roots.value, null, [])
+    walk(top.value, null, [])
     return out
 })
 
@@ -195,44 +193,20 @@ const selection = useSelection<TreeNodeId>(nodeRows, 'id', {
 const focusedRow = computed(() => nodeRows.value.find(row => row.key === selection.cursor.value) ?? null)
 const focused = computed<TreeOccurrence | null>(() => focusedRow.value && { node: focusedRow.value.id, parent: focusedRow.value.parent })
 
-async function loadChildren(id: TreeNodeId): Promise<void> {
-    childLoading.add(id)
-    try {
-        childrenCache.set(id, await props.loader(id))
-    } finally {
-        childLoading.delete(id)
+// The ids the store no longer holds leave the selection and the expanded set.
+watch(
+    () => [...selection.selected, ...expanded].filter(id => !props.store.node(id)),
+    gone => {
+        for (const id of gone) {
+            selection.selected.delete(id)
+            expanded.delete(id)
+        }
     }
-}
-
-async function loadRoots(): Promise<void> {
-    loading.value = true
-    try {
-        roots.value = await props.loader(null)
-    } finally {
-        loading.value = false
-    }
-}
-
-/** Re-fetches a node's children (null: the root level), keeping what is expanded. */
-async function reload(nodeId: TreeNodeId | null): Promise<void> {
-    await (nodeId === null ? loadRoots() : loadChildren(nodeId))
-}
-
-/** The loaded levels holding the node: the ids of the parents it shows under, null for the root level. */
-function levelsOf(nodeId: TreeNodeId): (TreeNodeId | null)[] {
-    const holds = (nodes: TreeNode[]): boolean => nodes.some(n => n[props.idField] === nodeId)
-    const levels: (TreeNodeId | null)[] = holds(roots.value) ? [null] : []
-    for (const [parent, children] of childrenCache) {
-        if (holds(children)) levels.push(parent)
-    }
-    return levels
-}
+)
 
 /** Expands the node wherever it shows, loading its children first if need be. */
 async function expand(nodeId: TreeNodeId): Promise<void> {
-    if (!childrenCache.has(nodeId)) {
-        await loadChildren(nodeId)
-    }
+    await props.store.load(nodeId)
     expanded.add(nodeId)
 }
 
@@ -383,17 +357,17 @@ function onDragEnd(): void {
 }
 
 defineExpose({
-    reload,
     expand,
-    levelsOf,
     focused,
     addChild
 })
 
-onMounted(loadRoots)
+onMounted(() => {
+    if (props.root === undefined) void props.store.load(null)
+})
 </script>
 <template>
-    <ul ref="list" class="TreeView" :class="{ spinner: loading }" tabindex="0" @keydown="onKeyDown">
+    <ul ref="list" class="TreeView" :class="{ spinner: waiting }" tabindex="0" @keydown="onKeyDown">
         <template v-for="row in rows" :key="row.key">
             <li
                 v-if="'node' in row"
@@ -414,8 +388,8 @@ onMounted(loadRoots)
                 @dragend="onDragEnd"
             >
                 <span v-for="(guide, i) in row.guides" :key="i" class="TreeView__guide" :class="`TreeView__guide--${guide}`" />
-                <button v-if="row.expandable" type="button" class="TreeView__toggle" :class="{ spinner: childLoading.has(row.id) }" @click.stop="toggleExpand(row)">
-                    <svg v-if="!childLoading.has(row.id)" class="TreeView__icon" viewBox="0 0 16 16" aria-hidden="true">
+                <button v-if="row.expandable" type="button" class="TreeView__toggle" :class="{ spinner: store.loading(row.id) }" @click.stop="toggleExpand(row)">
+                    <svg v-if="!store.loading(row.id)" class="TreeView__icon" viewBox="0 0 16 16" aria-hidden="true">
                         <line x1="4" y1="8" x2="12" y2="8" />
                         <line v-if="!expanded.has(row.id)" x1="8" y1="4" x2="8" y2="12" />
                     </svg>
@@ -455,7 +429,7 @@ $line-color: var(--tree-line-color, var(--border-color-light));
     &__node {
         display: flex;
         align-items: stretch;
-        // Reset the site's global list-item margin; the rows must abut so the
+        // Reset any list-item margin the page sets; the rows must abut so the
         // connector lines run continuously from one to the next.
         margin: 0;
         cursor: default;
@@ -524,12 +498,12 @@ $line-color: var(--tree-line-color, var(--border-color-light));
         right: -$indent;
     }
 
-    // +/- box: a sharp square centered on the node's vertical spine. box-sizing is
-    // border-box (global), so width/height include the 1px border → a true 16×16
-    // square; padding:0 overrides the app's global button padding.
+    // +/- box: a sharp 16×16 square centred on the node's vertical spine; padding: 0
+    // overrides any page-wide button padding.
     &__toggle {
         align-self: center;
         flex-shrink: 0;
+        box-sizing: border-box;
         width: $indent;
         height: $indent;
         padding: 0;

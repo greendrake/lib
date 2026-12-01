@@ -30,9 +30,9 @@ What the components take care of:
 
 ## Setup
 
-`vue` is the peer dependency. `@greendrake/util`, `@greendrake/domains`, `@greendrake/scss-kit` and `vue-tippy` come in as dependencies.
+`vue` is the peer dependency. [`@greendrake/util`](../util), [`@greendrake/domains`](../domains), [`@greendrake/scss-kit`](../scss-kit) and `vue-tippy` come in as dependencies.
 
-The package ships TypeScript, SFC and SCSS source as it is: there is no build step and no `.d.ts`, and `exports` points at `src/main.ts`. The consuming app's bundler has to compile all three, as Vite does with its Vue plugin and a Sass compiler installed. The app's `vue-tsc` type-checks the components too. The SFCs are written against the `vueCompilerOptions` of `@greendrake/dev-config/tsconfig/vue.json`: `strictTemplates`, with `data-*` attributes allowed. A consumer's tsconfig extends it:
+The package ships TypeScript, SFC and SCSS source as it is: there is no build step and no `.d.ts`, and `exports` points at `src/main.ts`. The consuming app's bundler has to compile all three, as Vite does with its Vue plugin and a Sass compiler installed. The app's `vue-tsc` type-checks the components too. The SFCs are written against the `vueCompilerOptions` of `@greendrake/dev-config/tsconfig/vue.json`: `strictTemplates`, with `data-*` attributes allowed. A consumer installs [`@greendrake/dev-config`](../dev-config) as a dev dependency (`bun add --dev @greendrake/dev-config`), and its tsconfig extends that file:
 
 ```json
 {
@@ -45,43 +45,52 @@ The components are for the browser only: nothing here is written for server-side
 
 ## Styling contract
 
-Component styles are SCSS inside the SFCs. They use `@greendrake/scss-kit` (breakpoints, z-index layers, icon masks, control mixins), which is resolved at compile time. Its README lists the custom properties those mixins read. Colours, spacing and typography come from CSS custom properties that the consuming app defines. `AsyncAction`, `AsyncSearch`, `TreeView`, `ThumbnailGrid` and `Gallery` show progress by toggling a `spinner` class, which the app styles globally.
+Component styles are SCSS inside the SFCs. They use `@greendrake/scss-kit` (breakpoints, z-index layers, icon masks, control mixins), which is resolved at compile time. Its README lists the custom properties those mixins read. Colours, spacing and typography come from CSS custom properties that the consuming app defines. `AsyncAction`, `AsyncSearch`, `TreeView`, `ThumbnailGrid` and `Lightbox` show progress by toggling a `spinner` class, which the app styles globally. `AsyncAction`, `AsyncSearch` and `TreeView` move and resize the spinner's `::before` pseudo-element; no component draws it. The app's `.spinner::before` has to be absolutely positioned, centred by negative margins, and spun by a `transform` animation.
 
 Read with no fallback, so the app defines them:
 
-| Property                                                         | Read by                                                                                                                                                                                            |
-| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--font-color`                                                   | text throughout: `AsyncSearch`, `BottomNav`, `Checkbox`, `ContextMenu`, `Gallery`, `Modal`, `Password`, `SearchField`, `SwitchRow`, `TreeView`                                                     |
-| `--background-color`                                             | `AsyncSearch` narrow panel                                                                                                                                                                         |
-| `--form-background`, `--form-background-hover`                   | control backgrounds: `AsyncSearchResults`, `BottomNav`, `ContextMenu`, `SegmentedControl`, `TabBar`, `ThumbnailGrid`, `TreeView`                                                                   |
-| `--input-background`                                             | `Checkbox` box                                                                                                                                                                                     |
-| `--border-color`, `--border-color-light`, `--border-color-hover` | control and container borders; `--border-color-light` is also the `SplitPane` handle                                                                                                               |
-| `--border-radius`                                                | `AsyncSearch`, `AsyncSearchResults`, `Checkbox`, `ThumbnailGrid` (`FieldTip` falls back to 4px)                                                                                                    |
-| `--border-radius-pill`                                           | `SwitchRow` track                                                                                                                                                                                  |
-| `--accent-color`                                                 | active and checked states: `BottomNav`, `Checkbox`, `SegmentedControl`, `SwitchRow`, `TabBar`, toasts; the hovered `SplitPane` handle; `TreeView` drop targets; the `ThumbnailGrid` pager's slider |
-| `--space-1` … `--space-5`                                        | spacing                                                                                                                                                                                            |
-| `--font-xs`, `--font-md`, `--font-lg`                            | `BottomNav` and `ThumbnailGrid` labels, `FieldTip`, `Modal` title                                                                                                                                  |
-| `--line-height-normal`                                           | `Password`                                                                                                                                                                                         |
-| `--modal-background`, `--modal-border-radius`                    | `Modal` window                                                                                                                                                                                     |
+| Property                                                                               | Read by                                                                                                                                                                                            |
+| -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--font-color`                                                                         | text throughout: `AsyncSearch`, `BottomNav`, `Checkbox`, `ContextMenu`, `InfoTip`, `Lightbox`, `Modal`, `Password`, `SearchField`, `SwitchRow`, `TreeView`                                         |
+| `--background-color`                                                                   | `AsyncSearch` results, in the narrow panel and in the popper                                                                                                                                       |
+| `--form-background`, `--form-background-hover`                                         | control backgrounds: `AsyncSearchResults`, `BottomNav`, `ContextMenu`, `SegmentedControl`, `TabBar`, `ThumbnailGrid`, `TreeView`                                                                   |
+| `--input-background`                                                                   | `Checkbox` box                                                                                                                                                                                     |
+| `--border-color`, `--border-color-light`, `--border-color-hover`                       | control and container borders; `--border-color-light` is also the `SplitPane` handle                                                                                                               |
+| `--border-radius`                                                                      | `AsyncSearch`, `AsyncSearchResults`, `Checkbox`, `InfoBlock`, `ThumbnailGrid`                                                                                                                      |
+| `--border-radius-pill`                                                                 | `SwitchRow` track                                                                                                                                                                                  |
+| `--accent-color`                                                                       | active and checked states: `BottomNav`, `Checkbox`, `SegmentedControl`, `SwitchRow`, `TabBar`, toasts; the hovered `SplitPane` handle; `TreeView` drop targets; the `ThumbnailGrid` pager's slider |
+| `--accent-contrast`                                                                    | `SegmentedControl` active segment text                                                                                                                                                             |
+| `--warning-color`                                                                      | warning toasts, unless `--toast-background` is set                                                                                                                                                 |
+| `--space-1` … `--space-5`                                                              | spacing                                                                                                                                                                                            |
+| `--font-xs`, `--font-md`, `--font-lg`                                                  | `BottomNav` and `ThumbnailGrid` labels and the `InfoTip` mark (`--font-xs`); `FieldTip` and `InfoTip` tooltips (`--font-md`); `Modal` title (`--font-lg`)                                          |
+| `--line-height-normal`                                                                 | `Password`                                                                                                                                                                                         |
+| `--line-height-tight`                                                                  | `InfoBlock`                                                                                                                                                                                        |
+| `--infoblock-line-color`                                                               | `InfoBlock` border                                                                                                                                                                                 |
+| `--modal-background`, `--modal-border-radius`                                          | `Modal` window; `--modal-border-radius` also `Lightbox`                                                                                                                                            |
+| `--bottomnav-height`, `--bottomnav-gap`, `--bottomnav-radius`, `--bottomnav-clearance` | `BottomNav` height, distance from the viewport's sides, corner radius and position (see `BottomNav`)                                                                                               |
 
 Read with a local default:
 
-| Property                                                                                                      | Read by                                                               | Default                                                                      |
-| ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `--checkbox-size`                                                                                             | `Checkbox` box                                                        | 24px, set on `.Checkbox`                                                     |
-| `--switch-width`, `--switch-height`, `--switch-knob`                                                          | `Checkbox` with `switch`                                              | 40px / 24px / `calc(var(--switch-height) - 4px)`, set on `.Checkbox--switch` |
-| `--modal-box-shadow`, `--modal-backdrop-filter`, `--modal-window-backdrop-filter`, `--modal-button-min-width` | `Modal`                                                               | per property                                                                 |
-| `--circular-progress-arc`, `--circular-progress-label`, `--circular-progress-track`                           | `CircularProgress`                                                    | per property                                                                 |
-| `--row-select-color`, `--tree-line-color`                                                                     | `TreeView`; `--row-select-color` also `SelectionBand`                 | per property                                                                 |
-| `--accent-contrast`                                                                                           | `SegmentedControl` active segment text                                | none                                                                         |
-| `--font-color-muted`                                                                                          | `SelectBox` placeholder, `BottomNav` inactive tabs                    | `--vs-text-color` / `--font-color`                                           |
-| `--bottomnav-height`                                                                                          | `BottomNav` bar height; bottom edge of the `AsyncSearch` narrow panel | none / 0px                                                                   |
-| `--safe-area-inset-top`, `--safe-area-inset-bottom`                                                           | toast layer; `Modal` sheet and `BottomNav` padding                    | 0px                                                                          |
-| `--max-content-width`                                                                                         | `TheWrap` width cap                                                   | none                                                                         |
-| `--tippy-background-color`                                                                                    | `FieldTip` validation tips, `InfoTip` tooltips                        | `#5335e8`                                                                    |
-| `--toast-color`, `--toast-background`                                                                         | toasts                                                                | `#fff`; `--accent-color` (`--warning-color` for the warning variant)         |
-| `--color-attention-fill`, `--color-attention-contrast`                                                        | `BottomNav` badge                                                     | `--accent-color` / `#fff`                                                    |
-| `--vs-*`                                                                                                      | `SelectBox` (see the component)                                       | per property                                                                 |
+| Property                                                                                                      | Read by                                                                                                                        | Default                                                                           |
+| ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| `--checkbox-size`                                                                                             | `Checkbox` box                                                                                                                 | 24px, set on `.Checkbox`                                                          |
+| `--switch-width`, `--switch-height`, `--switch-knob`                                                          | `Checkbox` with `switch`                                                                                                       | 40px / 24px / `calc(var(--switch-height) - 4px)`, set on `.Checkbox--switch`      |
+| `--modal-box-shadow`, `--modal-backdrop-filter`, `--modal-window-backdrop-filter`, `--modal-button-min-width` | `Modal`                                                                                                                        | `none` / `none` / `none` / 64px                                                   |
+| `--circular-progress-arc`, `--circular-progress-label`, `--circular-progress-track`                           | `CircularProgress`                                                                                                             | `#2ea043` / `#fff` / `#c2c6cc`                                                    |
+| `--row-select-color`                                                                                          | `TreeView` selected rows; `SelectionBand` outline and fill                                                                     | `rgba(127, 127, 127, 0.32)`; `rgba(0, 123, 255, 0.4)` / `rgba(0, 123, 255, 0.08)` |
+| `--tree-line-color`                                                                                           | `TreeView` connector lines                                                                                                     | `--border-color-light`                                                            |
+| `--accent-color`, `--accent-contrast`                                                                         | `SegmentedControl` focus ring, outer and inner                                                                                 | `currentColor` / `transparent`                                                    |
+| `--font-color-muted`                                                                                          | `SelectBox` placeholder; `BottomNav` inactive tabs and the `InfoTip` mark                                                      | `--vs-text-color`; `--font-color`                                                 |
+| `--bottomnav-clearance`                                                                                       | end padding of the `AsyncSearch` narrow panel                                                                                  | `--safe-area-inset-bottom`                                                        |
+| `--frosted-opacity`, `--frosted-blur`, `--frosted-saturate`                                                   | `BottomNav` background, through scss-kit's `frosted`                                                                           | 70% / 16px / 180%                                                                 |
+| `--safe-area-inset-*`                                                                                         | toast layer and `SelectBox` menu (top); `Modal` sheet and `AsyncSearch` narrow panel (bottom); `BottomNav` sides (left, right) | 0px                                                                               |
+| `--max-content-width`                                                                                         | `TheWrap` width cap                                                                                                            | `none`                                                                            |
+| `--tippy-background-color`, `--border-radius`                                                                 | `FieldTip` validation tips, `InfoTip` tooltips                                                                                 | `#5335e8` / 4px                                                                   |
+| `--toast-color`, `--toast-background`                                                                         | toasts                                                                                                                         | `#fff`; `--accent-color` (`--warning-color` for the warning variant)              |
+| `--color-attention-fill`, `--color-attention-contrast`                                                        | `BottomNav` badge                                                                                                              | `--accent-color` / `#fff`                                                         |
+| `--password-toggle-color`                                                                                     | `Password` show/hide toggle                                                                                                    | `green`                                                                           |
+| `--copy-hover-color`, `--copy-done-color`                                                                     | `Copy` icon, while hovered and once copied                                                                                     | `orange` / `green`                                                                |
+| `--vs-*`                                                                                                      | `SelectBox` (see the component)                                                                                                | per property                                                                      |
 
 Breakpoint: "narrow" is `@greendrake/scss-kit`'s 600px boundary; `Modal`, `TabBar` and `AsyncSearch` switch presentation below it. The boundary is compiled in: the app cannot set it.
 
@@ -97,9 +106,9 @@ import { configureUiMessages } from '@greendrake/ui'
 configureUiMessages({ cancel: 'Abbrechen', nothingFound: 'Nichts gefunden' })
 ```
 
-Keys and defaults: `loading` "Loading", `ok`, `cancel`, `close`, `clear`, `retryCountdown` "Error. Retrying in {seconds}" (`{seconds}` is substituted at render time), `nothingFound`, `searchResults`, `search`, `create`, `refresh`, `delete`, `deleting`, `newTab`, `copied`, `clickToCopy`, `invalidEmail` "Not a valid email address", `selectOption` "Select an option", `aboutThis` "About this", the names of `ThumbnailGrid`'s pager controls: `firstPage` "First page", `previousPage`, `nextPage`, `lastPage`, `page` "Page" (the slider), `goToPage` "Go to page" (the field), and the names of its file icons: `fileImage` "Image", `fileVideo`, `fileAudio`, `fileDocument`, `fileSpreadsheet`, `filePresentation`, `fileArchive`, `fileOther` "File".
+Keys and defaults: `loading` "Loading", `ok`, `cancel`, `close`, `clear`, `retryCountdown` "Error. Retrying in {seconds}" (`{seconds}` is substituted at render time), `nothingFound`, `searchResults`, `search`, `create`, `refresh`, `delete`, `deleting`, `newTab`, `copied`, `clickToCopy`, `invalidEmail` "Not a valid email address", `selectOption` "Select an option", `aboutThis` "About this", the names of `Lightbox`'s buttons: `previous` "Previous", `next` "Next", the names of `ThumbnailGrid`'s pager controls: `firstPage` "First page", `previousPage`, `nextPage`, `lastPage`, `page` "Page" (the slider), `goToPage` "Go to page" (the field), and the names of its file icons: `fileImage` "Image", `fileVideo`, `fileAudio`, `fileDocument`, `fileSpreadsheet`, `filePresentation`, `fileArchive`, `fileOther` "File".
 
-`uiStrings` describes these strings to the i18n setup of a host. The host is the app that uses this package. The object tells the setup three things: the strings are read from the `ui` namespace of the host's message catalogue, they are there under the keys above, and `{seconds}` is passed through unchanged for the countdown to fill.
+`uiStrings` is `{ namespace: 'ui', messages, configure: configureUiMessages, named: { seconds: '{seconds}' } }`, for an i18n layer that loads translations into packages like this one. `namespace` is the section of the app's message catalogue that holds these strings, under the keys above. `configure` applies them. `named` lists the placeholders the layer must leave untranslated.
 
 `configurableMessages(defaults)` gives another package the same arrangement for its own strings. It returns `{ messages, configure }`, where `messages` is reactive and starts as `defaults`. The `@greendrake/ui/messages` entry exports this module alone. It is for code that has to load without the components, such as a module under `bun test`, which compiles no SFC.
 
@@ -153,6 +162,8 @@ Caption + control column. Props: `label`; `group` wraps the slot in a `role="gro
 ### FieldTip
 
 `FieldTip(source: Ref<string | false>, target: string | Ref<HTMLElement | ComponentPublicInstance | null>): void` — binds a manually-triggered tippy tooltip (theme `tip`) to an element or element id: setting `source` to a string shows it as text, `false` hides it; user dismissal resets `source` to `false`. Call it from `setup`; it cleans up on unmount.
+
+`useFieldTip(value: WatchSource, target): Ref<string | false>` is the usual case: a tip about what the user entered, such as the server refusing it. It creates the source, binds it to `target`, and returns it. Set the source to a message to show it. Any change of `value` hides the tip, because the message was about the value as it stood.
 
 `<InfoTip text="…" />` — a small "?" button whose `text` shows in a tooltip (theme `tip`) on hover, on focus, and on a tap where there is no hover; its accessible name is `messages.aboutThis`. Place it beside a field's `<label>`, not inside: within one it would become the control the label names.
 
@@ -221,7 +232,7 @@ interface SearchResultItem {
 }
 ```
 
-`isSearching` is handed to the function so that it can drive the field's spinner for exactly the duration of its call. On a wide viewport the results show in a tippy popper anchored under the field (theme `asyncSearchResults`). Below the narrow breakpoint they fill the viewport, from the field's bottom edge down to `--bottomnav-height`. A field inside a `Modal` is the exception: there the results stay inside the modal.
+`isSearching` is handed to the function so that it can drive the field's spinner for exactly the duration of its call. On a wide viewport the results show in a tippy popper anchored under the field (theme `asyncSearchResults`). Below the narrow breakpoint they fill the viewport, from the field's bottom edge down. Their end is padded by `--bottomnav-clearance`, so a `BottomNav` floats over them and the last result scrolls clear of it. A field inside a `Modal` is the exception: there the results stay inside the modal.
 
 ## Modals
 
@@ -230,6 +241,8 @@ interface SearchResultItem {
 Centred dialog, or a bottom sheet with drag-to-dismiss below the narrow breakpoint. Teleported to `body`; attributes (e.g. `class`) go to the teleported root. The consumer shows and hides the modal (`v-if`): `ok` and `cancel` are emits only.
 
 Props: `title` (titled header with an explicit close), `closable` (X in the toolbar), `expandable` (full-viewport toggle), `buttons` (default `true`), `okLabel` / `cancelLabel` (default `messages.ok` / `messages.cancel`), `okDisabled`, `hideOk`, `hideCancel`, `mainClass` (class on the content area), `initialFocus: 'field' | 'dialog'` (default `'field'`; see the stack). Emits `ok`, `cancel`. Slots: default (content), `buttons` (replaces the button row), `ok` and `cancel` (button contents). Exposes `rootEl` and `windowEl`, the dialog window.
+
+A `<form>` in the default slot gets a stacked layout. Its direct `div` children are spaced apart, and its labels become blocks. Its text, email and password inputs, its textareas and its `Password` fields take the full width. A `button[type="submit"]` directly inside the form is hidden. Keep it so that Enter submits the form: the visible button is OK, which emits `ok`.
 
 The modal stack is module-level and automatic: every mounted `Modal` registers in it.
 
@@ -268,11 +281,22 @@ Trigger element plus a `Modal` around the `content` slot. The default slot is th
 
 A `Modal` that puts an action to the user before it runs. Props: `title` (the action's name: the heading and the OK label), `message` (what the action does), `run: () => Promise<unknown>` (the action). OK runs it, with the button disabled while it runs, and emits `close` once it is done. Cancel emits `close` too. An action that fails leaves the dialog open: its failure is reported wherever the action reports it.
 
+### Lightbox
+
+A `Modal` that shows one item of a sequence at a time and steps to the item before or after it. `Gallery` steps through an array it is handed up front. That does not work for a sequence the app loads as the user reaches it, such as the items of a paged list. Nor does it work for a sequence the app orders by its own state, such as a table's current sort. `Lightbox` therefore leaves the sequence to its parent. It tells the parent which way the user steps, and the parent decides which item comes next. It can also show the item's details beside its picture.
+
+Props: `media: GalleryItem | null` (the item's image or video; `null` for none), `title` (a header with a close button; without it, a close button shows alone in the window's corner), `hasPrevious`, `hasNext`. The default slot is the aside: content shown beside the media. Emits `previous`, `next`, `cancel`, and `contextmenu(event)` for a right-click on the item, its media or its aside. The browser's own menu shows unless the parent cancels the event, as `ContextMenu`'s `open` does.
+
+- **Stepping.** The previous and next buttons, ArrowLeft/ArrowRight and horizontal swipes emit `previous` or `next`, but only where `hasPrevious` or `hasNext` allows. The buttons sit at the browser window's left and right edges, whatever the window's size, so they stay in place while the items stepped through size the window differently. Their accessible names are `messages.previous` and `messages.next`.
+- **Closing.** A swipe past either end, a tap outside the media, the buttons, the aside and the header, or a click on an image emits `cancel`.
+- **Layout.** With both media and an aside, the media is on the left and the aside on its right, at a fixed width. The aside is as tall as the media's area. In a window at the media's own size, that area is at least 20rem tall. Whatever does not fit scrolls, so the aside never sets the window's height: content arriving in it later does not resize the window. Below the narrow breakpoint, the aside goes under the media at its own height, and the window scrolls both. An aside without media is a plain window sized by its content.
+- **Window size.** The window is sized to the media. Media that fits in the browser window, together with the aside, shows at its own size, and the window is just big enough to house it, its caption and the aside. Where the lightbox steps, it must also leave room for the buttons on either side. Media that does not fit gets a window filling the browser window, and it is scaled down to fit there. A resize of the browser window decides again. While the media loads, the window fills the browser window.
+
+Each new `media` is loaded anew, even one with the same URL as the item before it. Class hooks: `Lightbox`, `Lightbox--media` and `Lightbox--aside` (what it shows), `Lightbox--own-size`, `Lightbox__caption`, `Lightbox__aside`, `Lightbox__nav--previous` and `Lightbox__nav--next`.
+
 ### Gallery
 
-Image and video viewer in a `Modal`. Props: `items: GalleryItem[]` (`{ url, alt?, caption?, video? }`; `video` plays the item, with controls, instead of showing it as an image), `startIndex` (default 0). Emits `cancel`. Arrow keys and horizontal swipes navigate. A swipe past either end, a tap outside the item, or a click on an image closes the gallery.
-
-The gallery sizes its window to the item. An item that fits in the browser window shows at its own size, and the window is just big enough to house it and its caption. An item that does not fit gets a window filling the browser window, and it is scaled down to fit in it. A resize of the browser window decides again. While an item loads, the window fills the browser window.
+A `Lightbox` that steps through an array of images and videos. Props: `items: GalleryItem[]` (`{ url, alt?, caption?, video? }`; `video` plays the item, with controls, instead of showing it as an image), `startIndex` (default 0). Emits `cancel`. It has no aside. Everything else (stepping, closing, the window's size) is `Lightbox`'s.
 
 `galleryItem(file: MediaFile, alt: string): GalleryItem | null` is the item a file shows as. An image of a type browsers display shows as an image, as does a file of unknown type (`mime: null`, a bare image URL). A video plays. Any other file gives `null`: the gallery cannot show it. Its parts are exported too: `mediaType(file)` is the file's type alone, lower-cased and without parameters (`null` when unknown), and `displayedImage(type)` tells whether browsers display images of the type.
 
@@ -287,17 +311,17 @@ interface MediaFile {
 
 ### MenuButton
 
-Hover/click dropdown built on `vue-tippy`'s `Tippy` (theme `HMenu`, placement `bottom-end`). It is appended to `body`, or to the fullscreen element while there is one. Any click inside the menu closes it. Slots: `main` (trigger; slot prop `open`, whether the menu shows, for the trigger's `aria-expanded`), `menuitems` (menu content, wrapped in `.Menubutton-Menu`). Props: `menuClass` (on the wrapper), `boxClass` (on the tippy box, applied once on create), `offset` (default `[0, -1]`), `matchTriggerWidth` (sets the popper's width to the trigger's).
+Hover/click dropdown built on `vue-tippy`'s `Tippy` (theme `HMenu`, placement `bottom-end`). It is appended to `body`, or to the fullscreen element while there is one. A menu whose trigger sits inside a fixed-position element, such as a bottom bar, is positioned against the viewport, so it stays with the trigger while the page scrolls. A menu whose trigger sits inside an element marked `data-menu-anchor` lines up with that element's edges instead of the trigger's, while still opening at the trigger's height. `BottomNav` marks itself so. Both are checked each time the menu opens. Any click inside the menu closes it. Slots: `main` (trigger; slot prop `open`, whether the menu shows, for the trigger's `aria-expanded`), `menuitems` (menu content, wrapped in `.Menubutton-Menu`). Props: `menuClass` (on the wrapper), `boxClass` (on the tippy box, applied once on create), `offset` (default `[0, -1]`), `matchTriggerWidth` (sets the popper's width to the trigger's).
 
 ### ContextMenu
 
-A menu at the pointer in place of the browser's own, built on `vue-tippy`'s `Tippy` (theme `ContextMenu`), appended to `body`. Prop `items: ContextMenuItem[]` (`{ label, run: () => unknown }`), rendered as `role="menuitem"` buttons. Exposes `open(event: MouseEvent)`. Call it from a `contextmenu` listener: it cancels the browser's menu and shows this one at the event's point. Choosing an item closes the menu and runs the item. A press outside the menu closes it, and so does any key. Place it inside the element it serves: a press there closes it too.
+A menu at the pointer in place of the browser's own, built on `vue-tippy`'s `Tippy` (theme `ContextMenu`), appended to `body`. Prop `items: ContextMenuItem[]` (`{ label, run: () => unknown }`), rendered as `role="menuitem"` buttons. Exposes `open(event: MouseEvent)`. Call it from a `contextmenu` listener: it cancels the browser's menu and shows this one at the event's point. Choosing an item closes the menu and runs the item. A press outside the menu closes it, and so does any key. Escape closes the menu alone: a `Modal` the menu shows over stays open. Place it inside the element it serves: a press there closes it too.
 
 ### SelectBox
 
 `v-model: T | null` (`T extends string | number`; `null` = no selection, shows the placeholder). Single-select dropdown with keyboard support: arrows, Enter, and Escape, which closes the menu without closing a modal the control sits in. Props: `options: SelectBoxOption<T>[]` (`{ value, label, disabled?, depth? }` — `depth` indents the option in the menu), `placeholder` (default `messages.selectOption`), `ariaLabel`, `clearable`, `searchable` (type-to-filter input while open), `disabled`, `htmlLabel` (labels via `v-html`; trusted content only). Emits `pick(value)` on every menu selection, including re-picking the current one. Exposes `open()`. The menu is positioned against the viewport, flips upward or limits its height when a fixed element, such as a bottom bar, would cover it, and follows scroll and on-screen-keyboard changes.
 
-Styled through `--vs-*`, each with a fallback: `--vs-height` (unset → auto), `--vs-padding` (`4px 8px`), `--vs-line-height` (`normal`), `--vs-border` (`1px solid #e4e4e7`), `--vs-border-radius` (`4px`), `--vs-input-bg` (`#fff`), `--vs-text-color` (`inherit`), `--vs-menu-height` (`200px`), `--vs-menu-bg` (`#fff`), `--vs-option-padding` (`8px 12px`), `--vs-option-text-color`, `--vs-option-hover-color` (`#dbeafe`), `--vs-option-selected-color` (`#93c5fd`), `--vs-option-selected-text-color`.
+Styled through `--vs-*`, each with a fallback: `--vs-height` (unset → auto), `--vs-padding` (`4px 8px`), `--vs-line-height` (`normal`), `--vs-border` (`1px solid #e4e4e7`), `--vs-border-radius` (`4px`), `--vs-input-bg` (`#fff`), `--vs-text-color` (`inherit`), `--vs-menu-height` (`200px`), `--vs-menu-bg` (`#fff`), `--vs-option-padding` (`8px 12px`), `--vs-option-text-color` (`--vs-text-color`), `--vs-option-hover-color` (`#dbeafe`), `--vs-option-selected-color` (`#93c5fd`), `--vs-option-selected-text-color` (`inherit`).
 
 ## Tabs
 
@@ -322,6 +346,23 @@ const active = ref<string | null>('general')
         <SecurityPane v-else-if="active === 'security'" />
     </TabBar>
 </template>
+```
+
+### TabPanels
+
+`TabBar` over one panel at a time, with the tabs given as data. Prop `tabs: TabPanel[]`. `v-model:active` is the open tab's id. Left unbound, the component keeps it itself and starts on the first tab. The strip and the panel render as two root nodes, so the parent's layout places them.
+
+A `TabPane` is a `TabDef` plus a `Pane`: the `component` to render and the `props` it gets. A `TabPanel` is a `TabPane` with an optional `keepAlive`. A panel with `keepAlive` keeps its state while another tab shows. Any other panel is unmounted when the user switches away.
+
+```ts
+interface Pane {
+    component: Component
+    props?: Record<string, unknown>
+}
+interface TabPane extends TabDef, Pane {}
+interface TabPanel extends TabPane {
+    keepAlive?: boolean
+}
 ```
 
 ## Toasts
@@ -354,23 +395,45 @@ Page shell. The `top` slot and the default slot (the routed content) stretch, an
 
 ### BottomNav
 
-Fixed bottom tab bar for narrow viewports; the app hides it on wide ones. Props: `tabs: BottomNavTab[]` and `link: Component`. A tab that navigates is rendered as `link`, which is given the tab's `to`. Pass the app's router link: `RouterLink` from `vue-router`, or any component taking a `to`. Emits `select(id)`. Default slot is a trailing cell for page actions.
+Bottom tab bar for narrow viewports; the app hides it on wide ones. It floats over the content. The content stays visible through the bar, blurred (scss-kit's `floating-panel`). The active tab sits on an opaque highlight in `--form-background-hover`, so its accent label keeps its contrast whatever lies beneath the bar. Props: `tabs: BottomNavTab[]` and `link: Component`. A tab that navigates is rendered as `link`, which is given the tab's `to`. Pass the app's router link: `RouterLink` from `vue-router`, or any component taking a `to`. Emits `select(id)`. Default slot is a trailing cell for page actions.
 
 ```ts
 interface BottomNavTab {
     id: string
     label: string
-    to?: string // the link's destination; omit for a tab that toggles a shell overlay (rendered as a button, reports via `select` + aria-expanded)
+    to?: string // the link's destination; omit for a tab that opens or closes an overlay instead of navigating; it renders as a button, reports clicks through `select`, and sets `aria-expanded` from `active`
     active: boolean // the app owns the route → tab mapping
     badge?: number
 }
 ```
 
-Per-tab icons are the app's: style `.BottomNav__icon--<id>` with a `mask-image`. The bar's height is `--bottomnav-height` plus `--safe-area-inset-bottom`.
+Per-tab icons are the app's: style `.BottomNav__icon--<id>` with a `mask-image`.
+
+Four custom properties shape and place the bar, and the app sets all four. `--bottomnav-radius` rounds its corners, and those of the active tab's highlight. `--bottomnav-height` is the bar's height. `--bottomnav-gap` is its distance from the viewport's sides, to which the side safe-area insets are added. `--bottomnav-clearance` is the distance from the viewport's bottom edge to the bar's top edge. The space under the bar has to clear a phone's home indicator. Content that must stay out from under the bar reserves the clearance too:
+
+```css
+:root {
+    --bottomnav-radius: 16px;
+    --bottomnav-height: 56px;
+    --bottomnav-gap: 12px;
+    --bottomnav-clearance: calc(var(--bottomnav-height) + max(env(safe-area-inset-bottom, 0px), var(--bottomnav-gap)));
+}
+```
 
 ### SplitPane
 
 Two panes side by side. Dragging the handle between them resizes the start pane. Props: `initialWidth` (default 150) and `minWidth` (default 100), both the start pane's. Slots: `start`, `end`. Each pane is a flex column whose children grow to fill it, and the start pane scrolls its overflow. Without an `end` slot (e.g. a conditional `<template v-if="…" #end>`) the start pane spans the whole width and no handle renders.
+
+### useRenderedResize
+
+`useRenderedResize(target, onResize)` calls `onResize` once the element in the `target` ref is first rendered, and again whenever its size changes, until the component unmounts. It is for a component that lays itself out by its own size, such as a grid fitting as many tiles as it has room for.
+
+A plain `ResizeObserver` also fires when the element stops being rendered. That happens when it is hidden under `display: none`, or when `KeepAlive` takes its component out of the document while another tab shows. The element then reads as zero-sized, and a component sizing itself by it would throw away its layout. When it is rendered again, it would come back as if new. `useRenderedResize` does not call `onResize` while the element is not rendered, so the component keeps the layout it had.
+
+```ts
+const grid = ref<HTMLElement | null>(null)
+useRenderedResize(grid, () => (columns.value = Math.floor(grid.value!.clientWidth / 120)))
+```
 
 ### Splash, Loading
 
@@ -378,11 +441,52 @@ Two panes side by side. Dragging the handle between them resizes the start pane.
 
 ## Tree
 
+### TreeStore
+
+A tree that loads level by level is often shown in more than one place at once: two panels over the same hierarchy, or a picker beside an editor. If each view loads and caches its own levels, an edit made in one view leaves the others showing the old tree until they reload. Telling every other view what to reload couples each view to all the others. A `TreeStore` holds the tree's data once instead, and every view renders from it. A change is taken into the store once, and every view over the store follows it.
+
+The store holds what its source holds. It is never changed ahead of the source. After a change has been made at the source, the code that made it hands the store a `TreeChange`: the levels to fetch anew, and the nodes the change deleted. The store fetches those levels, then applies the whole change in one step. A node that is held both before and after the change, such as one moved from one level to another, therefore keeps its loaded children and stays expanded in every view.
+
+What it costs: each change fetches its levels again, rather than patching the levels in memory. The code making changes has to name the levels a change touches. A store fits trees loaded on demand; a tree held whole in memory needs none.
+
+`createTreeStore(loader: TreeLoader, idField: string): TreeStore`. The loader fetches one level: a node's children, or the root level for `null`. `idField` names the field holding each node's id.
+
+- A held node is one that a loaded level holds, or a pinned one. `node(id)` reads a held node, `level(parent)` a loaded level's nodes (`undefined` while not loaded), and `idOf(node)` a node's id.
+- `parentsOf(id)` lists the loaded levels holding a node: the parents it shows under, and `null` for the root level. `trunk(id)` is the nodes from the top down to a held node, through each node's first parent.
+- `load(parent)` loads a level that is not loaded yet. `loading(parent)` tells whether a level is being fetched.
+- `refresh(change)` fetches the change's `levels` that are loaded, or whose node is held, and skips the others. The root level, which has no node, is fetched only when it is loaded. Once every fetch has settled, the change applies in one step: its `gone` nodes leave every level and are forgotten, the fetched levels replace the held ones, and the store collects what nothing reaches.
+- Collection keeps the nodes that the root level and the pinned nodes reach through the loaded levels. Every other node is forgotten, with every level under it. A node with two parents stays while either parent's level holds it.
+- `patch(record)` merges a record of a held node into it, keeping the fields the record lacks, such as `expandable`. Use it when a node's own fields change and the levels do not.
+- `refreshAll(node)` takes in a change of what every node shows, such as a new way of labelling them. It fetches every loaded level anew. The loader fetches whole levels only, so each pinned node is fetched through `node`, a function that fetches one node by its id. Everything fetched is applied in one step, as `refresh` does.
+- `pin(node)` holds a node outside any level: the top node of a view that shows one node's subtree, when no loaded level holds that node. Pins count, so `unpin(id)` releases the node once it has been unpinned as often as it was pinned. A pinned node that a refresh names as gone is forgotten anyway.
+- `revision` bumps when a refresh or a patch changes what the store holds. Placing a level that was not loaded counts as a change, since it settles its node's `expandable`. `rootsRevision` bumps on every refresh naming the root level, whether that level is loaded or not, and on every `refreshAll`. Watch them to refetch data that derives from the tree. A `load` bumps neither.
+
+```ts
+interface TreeNode {
+    expandable: boolean
+    [key: string]: unknown // must include [idField]
+}
+type TreeNodeId = string | number
+type TreeLoader = (parentId: TreeNodeId | null) => Promise<TreeNode[]> // null → root level
+interface TreeChange {
+    levels?: (TreeNodeId | null)[]
+    gone?: TreeNodeId[]
+}
+```
+
+```ts
+const store = createTreeStore(parent => api.children(parent), 'id')
+await api.move(node, from, to)
+await store.refresh({ levels: [from, to] })
+await api.remove(node, parent)
+await store.refresh({ levels: [parent], gone: [node] })
+```
+
 ### TreeView
 
-Lazy tree rendered as one flat list of visible nodes. Props: `loader: TreeLoader` (required), `idField` (default `'key'`), `labelField` (default `'title'`), `editField` (the field a rename edits; default `labelField`), `multiSelect` (default `true`), `draggable` (default `false`), `dropType?: string`, `onRename?: (node: TreeNodeId, value: string) => Promise<void>`, `onAddChild?: (parent: TreeNodeId, value: string) => Promise<void>`. `v-model:selected: TreeNodeId[]`. Children load on first expand and are cached per node. Selection uses `useSelection`: click selects, Shift extends a range over the visible list, Ctrl/Cmd toggles; the list is focusable, the arrows move the cursor (Shift extending the range) and Ctrl/Cmd+A selects all. A right-click focuses its row. If the row's node is not selected yet, it becomes the only one selected. Then `contextmenu(event)` is emitted, and the consumer opens its menu.
+Lazy tree over a `TreeStore`, rendered as one flat list of visible nodes. The view keeps its own state alone: which nodes are expanded, which are selected, the open input and the drag. Props: `store: TreeStore` (required), `root?: TreeNodeId` (the node shown alone at the top, which the store holds; absent, the store's root level shows, loaded on mount), `labelField` (default `'title'`), `editField` (the field a rename edits; default `labelField`), `multiSelect` (default `true`), `draggable` (default `false`), `dropType?: string`, `onRename?: (node: TreeNodeId, value: string) => Promise<void>`, `onAddChild?: (parent: TreeNodeId, value: string) => Promise<void>`. `v-model:selected: TreeNodeId[]`. Children load into the store on first expand. Selection uses `useSelection`: click selects, Shift extends a range over the visible list, Ctrl/Cmd toggles; the list is focusable, the arrows move the cursor (Shift extending the range) and Ctrl/Cmd+A selects all. A node the store no longer holds leaves the selection, and the expanded nodes. A right-click focuses its row. If the row's node is not selected yet, it becomes the only one selected. Then `contextmenu(event)` is emitted, and the consumer opens its menu.
 
-A node may have several parents. It then shows under each of them, and each such row is an occurrence of the node. Rows are keyed by their path from the root, while the children cache, expansion and selection stay per node. Once a node's children are loaded, they decide whether its row expands, and the `expandable` that came with the node in its parent's load is ignored. The cursor's row is the focused occurrence (`aria-current`).
+A node may have several parents. It then shows under each of them, and each such row is an occurrence of the node. Rows are keyed by their path from the top, while loaded children, expansion and selection stay per node. Once a node's children are loaded, they decide whether its row expands, and the `expandable` that came with the node in its parent's level is ignored. The cursor's row is the focused occurrence (`aria-current`).
 
 In-place editing:
 
@@ -394,26 +498,18 @@ In-place editing:
 
 Exposed:
 
-- `reload(nodeId | null)` re-fetches a node's children (`null`: the root level) and keeps what is expanded.
-- `expand(nodeId)` expands a node wherever it shows, loading its children first.
-- `levelsOf(nodeId)` lists the loaded levels that hold a node: the parents it shows under, and `null` for the root level. These are the levels to reload when the node changes or is removed.
+- `expand(nodeId)` expands a node wherever it shows, loading its children into the store first.
 - `focused` is the focused occurrence while its row is visible, and `null` otherwise.
 - `addChild()`, described above.
 
-With `draggable`, a row can be dragged onto another row. A drop on the target row's upper third lands before it, a drop on its lower third after it, and a drop on the middle inside it. A row cannot be a target if its path passes through the dragged node: that rules out every occurrence of the node and every row under one. While hovered, the target row carries `data-drop` (`before` | `inside` | `after`). The drop emits `move`. The consumer carries the move out and reloads afterwards.
+With `draggable`, a row can be dragged onto another row. A drop on the target row's upper third lands before it, a drop on its lower third after it, and a drop on the middle inside it. A row cannot be a target if its path passes through the dragged node: that rules out every occurrence of the node and every row under one. While hovered, the target row carries `data-drop` (`before` | `inside` | `after`). The drop emits `move`. The consumer carries the move out and refreshes the store afterwards.
 
 With `dropType`, a drag from outside the tree can be dropped onto a row, if its `dataTransfer` carries data of that type. Such a drag drops inside the row, with the effect its source allows, and the row carries `data-drop="inside"` while hovered. The drop emits `drop(node, event)`: the row's node, and the drop event, whose data the consumer reads.
 
 ```ts
-interface TreeNode {
-    expandable: boolean
-    [key: string]: unknown // must include [idField] and [labelField]
-}
-type TreeNodeId = string | number
-type TreeLoader = (parentId: TreeNodeId | null) => Promise<TreeNode[]> // null → root level
 interface TreeOccurrence {
     node: TreeNodeId
-    parent: TreeNodeId | null // null: at the root level
+    parent: TreeNodeId | null // null: at the top level
 }
 type TreeMove = { node: TreeNodeId; from: TreeNodeId | null } & ({ position: 'inside'; to: TreeNodeId } | { position: 'before' | 'after'; to: TreeNodeId | null; relativeTo: TreeNodeId })
 ```
@@ -422,13 +518,14 @@ type TreeMove = { node: TreeNodeId; from: TreeNodeId | null } & ({ position: 'in
 
 ### ThumbnailGrid
 
-Paged multi-select grid of thumbnails. Props: `loader: ThumbnailGridLoader` (required), `filters` (reloads from the first page when it changes), `thumbnail: (item) => MediaFile | null` (required: the file an item's tile shows, null for none; `MediaFile` is under `Gallery`), `titleField` (default `'title'`), `idField` (default `'id'`), `draggable` (default `false`). A page is as many tiles as the grid's area holds in full rows, measured from its layout; a resize that changes that number reloads, at the page holding the first tile shown. Give the grid a height (a flex item, say): a page fills it and never scrolls. `v-model:selected: Array<string | number>`. Tiles are picked as in a file manager, through `useSelection`: a click selects its tile alone, Ctrl/Cmd+click adds or removes the tile, and Shift+click selects the tiles from the last one picked to the one clicked, in page order. A selection band (`SelectionBand`) dragged over the tiles selects the tiles it touches in place of the selection; with Ctrl/Cmd or Shift held, it adds them to the selection. A click on the background, outside any tile, clears the selection, unless Ctrl/Cmd or Shift is held. The selection holds tiles of the page shown alone: a load drops the ids of items not on the page. Double-clicking a tile emits `open` with its item; the tile is left as the double-click's first click left it. Right-clicking a tile selects it alone, unless it is selected already, and emits `tilecontextmenu(items, event)`: the items of the selection, in page order, for a `ContextMenu` to open at the event. With `draggable`, the tiles are HTML-draggable. Dragging a tile selects it the same way, and emits `tiledragstart(items, event)` with the items of the selection, for the consumer to fill in the drag's `dataTransfer`. A band then starts only on the background (the padding, the gaps between tiles and the space below them), because a press on a tile starts a drag. Exposes `reload()`, which reloads the page shown (or the last page there is, once the page is past the items left), and `removeItems(ids)`, which takes items out of the page and out of the selection without a reload.
+Paged multi-select grid of thumbnails. Props: `loader: ThumbnailGridLoader` (required), `filters` (reloads from the first page when it changes), `thumbnail: (item) => MediaFile | null` (required: the file an item's tile shows, null for none; `MediaFile` is under `Gallery`), `titleField` (default `'title'`), `idField` (default `'id'`), `draggable` (default `false`). A page is as many tiles as the grid's area holds in full rows, measured from its layout; a resize that changes that number reloads, at the page holding the first tile shown. A grid that is not rendered keeps its page: hidden under `display: none`, or kept aside by `KeepAlive` while another tab shows (`useRenderedResize`). One mounted while not rendered loads its first page once it is. Give the grid a height (a flex item, say): a page fills it and never scrolls. `v-model:selected: Array<string | number>`. Tiles are picked as in a file manager, through `useSelection`: a click selects its tile alone, Ctrl/Cmd+click adds or removes the tile, and Shift+click selects the tiles from the last one picked to the one clicked, in page order. A selection band (`SelectionBand`) dragged over the tiles selects the tiles it touches in place of the selection; with Ctrl/Cmd or Shift held, it adds them to the selection. A click on the background, outside any tile, clears the selection, unless Ctrl/Cmd or Shift is held. The selection only holds tiles on the page shown. A load drops the ids of items that are not on the new page. Double-clicking a tile emits `open` with its item; the tile is left as the double-click's first click left it. Right-clicking a tile selects it alone, unless it is selected already, and emits `tilecontextmenu(items, event)`: the items of the selection, in page order, for a `ContextMenu` to open at the event. With `draggable`, the tiles are HTML-draggable. Dragging a tile selects it the same way, and emits `tiledragstart(items, event)` with the items of the selection, for the consumer to fill in the drag's `dataTransfer`. A band then starts only on the background (the padding, the gaps between tiles and the space below them), because a press on a tile starts a drag. Exposes `reload()`, which reloads the page shown (or the last page there is, once the page is past the items left), and `removeItems(ids)`, which takes items out of the page and out of the selection without a reload. It is also an `ItemStepper`: it places its items among all there are, not just those on the page, and brings one into sight by turning to its page.
 
 The pager below the tiles has a slider across its width, from the first page at the left to the last at the right. Dragging it shows the page it points at in the page field, and releasing it goes to that page. Under the slider are buttons to the first, previous, next and last pages, and the page field beside the number of pages. A page number typed into the field is gone to on Enter or when the field loses focus. A number that is no page is replaced with the page shown. The range of items shown, out of the total, is at the pager's end.
 
 A tile shows its file as an image when the file's type is one a browser displays (JPEG, PNG, GIF, WebP, AVIF, SVG, BMP), or when its type is unknown, as for a bare image URL. Any other file shows as an icon of its kind: image, video, audio, document, spreadsheet, presentation, archive, or a plain file. The kind comes from the MIME type. The icons are `@greendrake/scss-kit`'s `file` icons. A tile with no file is left blank.
 
 ```ts
+type ThumbnailGridItem = Record<string, unknown> // read through idField, titleField and thumbnail
 interface ThumbnailGridLoaderParams {
     offset: number
     limit: number
@@ -438,6 +535,34 @@ type ThumbnailGridLoader = (params: ThumbnailGridLoaderParams, loading: Ref<bool
 ```
 
 ## Selection
+
+### ItemStepper
+
+A viewer that shows one item at a time, such as a `Lightbox`, steps through the items of the view it was opened from. It follows the view's own order, and covers every item the view lists, not only those in sight. Only the view knows that sequence. A grid knows which page holds each item. A table knows the order it sorted its rows into. So the view implements the stepping, and the viewer calls it. The view follows each step: the item stepped to comes into sight and is selected alone, so that closing the viewer leaves the user at that item. `ThumbnailGrid` implements it.
+
+```ts
+interface ItemStepper<T> {
+    // The place, among all the items the view lists, of one it holds; null for one it does not.
+    placeOf(id: string | number): number | null
+    // How many items the view lists.
+    total(): number
+    // Brings the item at the place into sight, loading what is needed, selects it alone, and resolves to it.
+    bring(place: number): Promise<T>
+}
+```
+
+The viewer works with places. It takes the place of the item it opens with (`placeOf`), and offers a step either way while the place moved to lies within `0 … total() - 1`. To step, it asks the view to `bring` the item at the new place. It keeps the place, not the item's id, because a place stays good while the view swaps the page or buffer it holds. Once the view has moved to the next run of items, the item shown may no longer be among those held. Once the view has changed under the viewer, for example by losing items, the viewer can use `placeOf` to ask whether the view still holds the item shown. `total()` reads the view's reactive state, so a computed calling it updates as the view changes.
+
+A view that holds a run of its items, such as a page or a buffer, can build its stepper with `itemStepper(view: SteppedView<T>)`. The view gives:
+
+- the items it holds (`held`);
+- the place of the first of them among all there are (`start`);
+- `total`;
+- each item's key (`keyOf`);
+- `load(place)`, which loads the run of items holding a place that those held do not;
+- `show(item, place)`, which brings an item it holds into sight and selects it alone.
+
+`bring` loads the run first whenever the place lies outside the items held. That includes a run that has shrunk since it loaded because items were taken out of it, which a check by page or buffer alone would miss.
 
 ### useSelection
 
@@ -478,9 +603,9 @@ The rectangle a drag draws to select the items it touches, as `RowSelect` and `T
 
 - `InfoBlock` — a notice set apart by a border in `--infoblock-line-color` and by the `info` icon. An `actions` slot stacks controls beneath the message.
 - `SwitchRow` — an on/off switch shaped as a row (`v-model`, `label`, `title`). It is an `<a role="switch">`, so that it can sit among menu items. Its layout comes from the class its parent gives it.
-- `CircularProgress` — SVG ring, prop `progress: number` (0–100, clamped), `role="progressbar"`; colours via `--circular-progress-track` / `--circular-progress-arc` / `--circular-progress-label`.
-- `RefreshButton` — a button showing the `refresh` icon, named `messages.refresh` (`aria-label` and tooltip). Its click is the host's listener.
-- `Copy` — click-to-copy icon for `value: string`; `showValue` renders the value beside it; a `copied` class marks success for 2s. Title is `messages.clickToCopy`.
+- `CircularProgress` — SVG ring, prop `progress: number` (0–100, clamped), `role="progressbar"`; prop `label` replaces the percentage text (e.g. seconds left); colours via `--circular-progress-track` / `--circular-progress-arc` / `--circular-progress-label`.
+- `RefreshButton` — a button showing the `refresh` icon, named `messages.refresh` (`aria-label` and tooltip). Its click is the parent's listener.
+- `Copy` — click-to-copy icon for `value: string`; `showValue` renders the value beside it, and the default slot replaces how it shows there, while the text copied stays `value`; a `copied` class marks success for 2s. Title is `messages.clickToCopy`.
 - `copyTextToClipboard(text: string): Promise<void>` — `navigator.clipboard.writeText`; requires a secure context.
 - `downsizeImage(file: File, opts?: { maxDimension?: number; maxSizeKB?: number; minQuality?: number }): Promise<File>` — re-encodes an oversized image as JPEG, scaling to `maxDimension` (2000) and stepping quality down until under `maxSizeKB` (1024) or `minQuality` (0.2). Non-images, files within both limits, and undecodable files pass through untouched.
 - `scrollToTop()` — `window.scroll({ top: 0 })`.

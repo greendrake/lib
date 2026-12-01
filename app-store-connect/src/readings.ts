@@ -35,7 +35,7 @@ export const readings = (api: Endpoints) => {
         appRecord: async (bundleId: string, recentBuilds: number): Promise<AppRecord | null> => {
             const app = await api.findApp(bundleId)
             if (!app) return null
-            const [appInfos, builds] = await Promise.all([appInfoRecords(app.id), api.listBuilds(app.id)])
+            const [appInfos, builds] = await Promise.all([appInfoRecords(app.id), api.listBuilds(app.id, { count: recentBuilds })])
             const { name, sku, primaryLocale } = app.attributes
             return {
                 app: {
@@ -45,7 +45,7 @@ export const readings = (api: Endpoints) => {
                     primaryLocale
                 },
                 appInfos,
-                builds: builds.slice(0, recentBuilds).map(({ id, attributes: { version, uploadedDate, processingState, expired }, train }) => ({
+                builds: builds.map(({ id, attributes: { version, uploadedDate, processingState, expired }, train }) => ({
                     id,
                     version,
                     uploadedDate,

@@ -2,9 +2,8 @@ export type EventMap = Record<string, unknown[]>
 
 type AnyListener = (...args: unknown[]) => void
 
-// Payload-typed event emitter used by composition (never inheritance of a god
-// base class). `on` returns the unsubscribe function so callers — Vue
-// components in particular — can detach in one line on teardown.
+// A typed event emitter, meant to be extended. `on` and `once` return the
+// unsubscribe function, so a caller can detach in one line on teardown.
 export class Emitter<E extends EventMap> {
     #listeners = new Map<keyof E, Set<AnyListener>>()
     #onceListeners = new Map<keyof E, Set<AnyListener>>()

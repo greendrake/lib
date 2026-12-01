@@ -39,6 +39,21 @@ const onKeyUp = (e: KeyboardEvent): void => {
     }
 }
 
+/**
+ * Keeps the next Escape keyup from the stack: what a popup closed by an Escape
+ * keydown (a menu, a dropdown) calls, so that a modal it shows over stays
+ * open. Stopped in the capture phase, the keyup never reaches the stack's
+ * listener.
+ */
+export const swallowEscapeUp = (): void => {
+    const swallow = (e: KeyboardEvent): void => {
+        if (e.key !== 'Escape') return
+        e.stopPropagation()
+        document.removeEventListener('keyup', swallow, true)
+    }
+    document.addEventListener('keyup', swallow, true)
+}
+
 // In an SPA the router drives route changes off popstate, so a modal left open
 // by stale parent state would otherwise overlay the new page.
 const onPopState = (): void => closeTop()

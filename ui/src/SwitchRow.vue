@@ -4,16 +4,16 @@
 // label to imply it.
 //
 // An <a role="switch"> rather than a checkbox: in a menu the row sits among
-// menu items and has to read and be styled as one of them (the host classes it
-// `menu-item`), while the role keeps its on/off state honest to assistive tech.
-// Layout comes from the host's class, which side the label sits on included —
-// everything here is the switch itself.
+// menu items and has to read and be styled as one of them (the parent gives it
+// its menu items' class), while the role keeps its on/off state honest to
+// assistive tech. Layout comes from that class, which side the label sits on
+// included — everything here is the switch itself.
 const on = defineModel<boolean>({ required: true })
 defineProps<{
     label: string
     // Tooltip, where what the switch DOES is worth naming apart from what it
-    // is: the colour-mode row is labelled "Dark mode" but offers "Light mode"
-    // while dark. Defaults to the label.
+    // is: a switch labelled "Dark mode" may offer "Light mode" while dark.
+    // Defaults to the label.
     title?: string
 }>()
 </script>
@@ -29,10 +29,8 @@ defineProps<{
 </template>
 <style lang="scss">
 .SwitchRow {
-    // The row is an <a> (for role="switch"), so the global `a, a span` rule would
-    // paint it violet — but it's a toggle, not a link. Pin the label span too
-    // (the `a span` rule explicitly colours it, so the anchor colour alone won't
-    // reach it).
+    // The row is an <a> (for role="switch"), so page-wide link colours would
+    // reach it. Pin the label span too, for rules that colour `a span`.
     color: var(--font-color);
     text-decoration: none;
     cursor: default;

@@ -2,7 +2,7 @@
 import { generateKeyPairSync } from 'node:crypto'
 import type { Fetch } from '@greendrake/util'
 import { recordingFetch, type RecordedRequest } from '@greendrake/util/testing'
-import { createAppStoreConnect } from '../src/main'
+import { createAppStoreConnect, type BuildBetaDetail, type Relationship } from '../src/main'
 
 // Answers by `<method> <pathname>`, each with its JSON; a request nobody
 // expected fails the call that made it.
@@ -16,7 +16,7 @@ export const routed = (routes: Record<string, unknown>) =>
 // A request's JSON body, parsed; null when it has none.
 export const jsonOf = (request: RecordedRequest | undefined): unknown => (typeof request?.body === 'string' ? JSON.parse(request.body) : null)
 
-export const resource = <A>(type: string, id: string, attributes: A, relationships?: Record<string, { data: { type: string; id: string } | null }>) => ({
+export const resource = <A>(type: string, id: string, attributes: A, relationships?: Record<string, Relationship>) => ({
     type,
     id,
     attributes,
@@ -29,6 +29,34 @@ export const collection = (data: unknown[], included: unknown[] = []) => ({
     included,
     links: { self: 'https://api.appstoreconnect.apple.com/v1/x' }
 })
+
+// The beta detail every build of `testerBuilds` carries.
+export const BETA_DETAIL: BuildBetaDetail = {
+    internalBuildState: 'IN_BETA_TESTING',
+    externalBuildState: 'READY_FOR_BETA_SUBMISSION'
+}
+
+// A build as the build calls read it: its attributes, the train it was
+// uploaded under where it names one, and its What to Test by locale.
+interface TesterBuild {
+    id: string
+    attributes: object
+    train?: string
+    whatToTest?: Record<string, string | null>
+}
+
+// A collection of builds linking each one's companions, and including them.
+export const testerBuilds = (...builds: TesterBuild[]) =>
+    collection(
+        builds.map(({ id, attributes, train, whatToTest = {} }) =>
+            resource('builds', id, attributes, {
+                ...(train === undefined ? {} : { preReleaseVersion: { data: { type: 'preReleaseVersions', id: `train-${id}` } } }),
+                buildBetaDetail: { data: { type: 'buildBetaDetails', id } },
+                betaBuildLocalizations: { data: Object.keys(whatToTest).map(locale => ({ type: 'betaBuildLocalizations', id: `${id}-${locale}` })), meta: { paging: { limit: 50 } } }
+            })
+        ),
+        builds.flatMap(({ id, train, whatToTest = {} }) => [...(train === undefined ? [] : [resource('preReleaseVersions', `train-${id}`, { version: train, platform: 'IOS' })]), resource('buildBetaDetails', id, BETA_DETAIL), ...Object.entries(whatToTest).map(([locale, whatsNew]) => resource('betaBuildLocalizations', `${id}-${locale}`, { locale, whatsNew }))])
+    )
 
 // In whole seconds, as the JWT's claims are.
 export const NOW = Date.UTC(2026, 10, 6, 12)

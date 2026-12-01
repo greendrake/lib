@@ -25,8 +25,8 @@ withDefaults(
     position: fixed;
     // Below the status bar and cutout, not over them. The layer is fixed, so
     // it sits outside the padding body spends on the same inset — without this
-    // it would render across the clock and battery on a native shell. The
-    // token is 0 in browsers, leaving the gap as it was.
+    // it would render across the clock and battery. Where the property is
+    // unset, the inset is 0.
     top: calc(var(--safe-area-inset-top, 0px) + 10px);
     left: 0;
     right: 0;

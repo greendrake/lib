@@ -27,7 +27,9 @@ const onClick = async (e: MouseEvent) => {
 <template>
     <div class="Copy2Clipboard" :title="messages.clickToCopy" @click="onClick">
         <!-- The slot renders the value differently from the text copied. -->
-        <span v-if="showValue" class="Copy2Clipboard__value"><slot>{{ value }}</slot></span>
+        <span v-if="showValue" class="Copy2Clipboard__value"
+            ><slot>{{ value }}</slot></span
+        >
     </div>
 </template>
 <style lang="scss">
@@ -43,10 +45,10 @@ const onClick = async (e: MouseEvent) => {
         @include i('copy');
     }
     &:hover::before {
-        background-color: orange;
+        background-color: var(--copy-hover-color, orange);
     }
     &.copied::before {
-        background-color: green;
+        background-color: var(--copy-done-color, green);
     }
 }
 </style>

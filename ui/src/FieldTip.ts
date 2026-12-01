@@ -4,19 +4,20 @@
 // apply: an `import` cannot carry an ambient wildcard module declaration.
 // eslint-disable-next-line @typescript-eslint/triple-slash-reference
 /// <reference path="./styles.d.ts" />
-import { watch, onUnmounted, type Ref, type ComponentPublicInstance } from 'vue'
+import { ref, watch, onUnmounted, type Ref, type ComponentPublicInstance, type WatchSource } from 'vue'
 import { useTippy } from 'vue-tippy'
 // Self-contained box/arrow styling for these tips, scoped to the `tip` theme applied
-// below (the app ships no global tippy.js base stylesheet).
+// below; no global tippy.js stylesheet is needed.
 import './Tip.scss'
 
 type Tooltip = ReturnType<typeof useTippy>
+type Target = string | Ref<HTMLElement | ComponentPublicInstance | null>
 
-const getElement = (ref: string | Ref<HTMLElement | ComponentPublicInstance | null>): HTMLElement | null => {
-    if (typeof ref === 'string') {
-        return document.getElementById(ref)
+const getElement = (target: Target): HTMLElement | null => {
+    if (typeof target === 'string') {
+        return document.getElementById(target)
     }
-    const val = ref.value
+    const val = target.value
     if (val === null) {
         return null
     }
@@ -28,7 +29,7 @@ const getElement = (ref: string | Ref<HTMLElement | ComponentPublicInstance | nu
 // tip messages are plain strings by contract), setting it to false hides it.
 // The tip also resets the source to false when dismissed by the user, so the
 // field can re-trigger it later.
-export default (toWatchRef: Ref<string | false>, targetRef: string | Ref<HTMLElement | ComponentPublicInstance | null>): void => {
+const FieldTip = (toWatchRef: Ref<string | false>, targetRef: Target): void => {
     let tooltip: Tooltip | undefined
 
     onUnmounted(() => {
@@ -54,4 +55,18 @@ export default (toWatchRef: Ref<string | false>, targetRef: string | Ref<HTMLEle
             })
         }
     })
+}
+
+export default FieldTip
+
+// A field's tip about the value in it — a refusal of what was entered — which
+// editing the value takes back: the source FieldTip binds, set to show a
+// message, cleared whenever `value` changes.
+export const useFieldTip = (value: WatchSource, target: Target): Ref<string | false> => {
+    const tip = ref<string | false>(false)
+    FieldTip(tip, target)
+    watch(value, () => {
+        tip.value = false
+    })
+    return tip
 }

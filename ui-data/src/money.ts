@@ -1,11 +1,11 @@
-// Amounts as a payment's wire carries them: an integer count of a currency's
+// Amounts as many payment APIs send them: an integer count of a currency's
 // minor units — cents, yen, fils — beside its ISO 4217 code and its scale, the
 // decimals of its minor unit as the server reckons them: the browser's Intl
 // follows a CLDR of its own, which departs from the server's for some
 // currencies. Never a float: an amount is read and written through decimal
 // strings.
 
-/** The currency an amount is of: its ISO 4217 code and its scale. A payment on the wire is one. */
+/** The currency an amount is of: its ISO 4217 code and its scale. Any object with these two fields, such as a payment record, is one. */
 export interface Denomination {
     currency: string
     scale: number
@@ -42,7 +42,7 @@ export const fmtMoney = (minor: number, { currency, scale }: Denomination): stri
     return formatter.format(amount)
 }
 
-/** A decimal amount — a CurrencyInput's model, '12.50' — as the minor units of scale decimals the wire carries; null for what is no amount at that scale: no decimal, a fraction finer than it, or past what a count of them holds. */
+/** A decimal amount — a CurrencyInput's model, '12.50' — as the minor units of scale decimals the server sends; null for what is no amount at that scale: no decimal, a fraction finer than it, or past what a count of them holds. */
 export const toMinor = (amount: string, scale: number): number | null => {
     const match = /^(\d+)(?:\.(\d+))?$/.exec(amount)
     const fraction = (match?.[2] ?? '').replace(/0+$/, '')

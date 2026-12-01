@@ -14,10 +14,11 @@ import { computed, ref } from 'vue'
 import { Modal, useAsyncAction } from '@greendrake/ui'
 
 // The operator-decision shell: a note where a decision takes one, and a button
-// per decision that records it. The parent owns the (silent) API calls and
-// re-reads on @done; this owns the note, the shared in-flight guard, the
-// confirmation and the error line. With `choices` the note is one of them,
-// picked rather than typed — a reason code — `placeholder` naming the pick.
+// per decision that records it. The parent owns the API calls, which report no
+// error themselves, and re-reads on @done; this owns the note, the shared
+// in-flight guard, the confirmation and the error line. With `choices` the
+// note is one of them, picked rather than typed — a reason code —
+// `placeholder` naming the pick.
 const props = defineProps<{ actions: NoteAction[]; placeholder: string; choices?: readonly string[] }>()
 const emit = defineEmits<{ done: [] }>()
 

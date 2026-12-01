@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 
 // Playwright helpers for InfiniteScrollTable's tables — CrudPanel's among
-// them — for a host's E2E suite.
+// them — for an app's E2E suite.
 
 // The cells showing text, of the tables within root: the page, or a part of
 // it.

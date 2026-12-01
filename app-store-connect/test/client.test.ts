@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { verify } from 'node:crypto'
-import { ApiResponseError, createAppStoreConnect, includedBy, toManyIds, toOneId, type AppStoreConnect } from '../src/main'
+import { ApiResponseError, createAppStoreConnect, includedBy, toManyIds, toOneId, type AppStoreConnect, type ScmGitReference } from '../src/main'
 import { recordingFetch } from '@greendrake/util/testing'
-import { NOW, clientOver, collection, jsonOf, key, resource, routed } from './fake'
+import { BETA_DETAIL, NOW, clientOver, collection, jsonOf, key, resource, routed, testerBuilds } from './fake'
 
 const decode = (segment: string): unknown => JSON.parse(Buffer.from(segment, 'base64url').toString())
 
@@ -64,6 +64,15 @@ describe('authentication', () => {
 
 const LIMIT = { limit: '200' }
 
+// What every build call asks for besides its own query.
+const TESTER_BUILDS = {
+    sort: '-uploadedDate',
+    include: 'preReleaseVersion,buildBetaDetail,betaBuildLocalizations',
+    'limit[betaBuildLocalizations]': '50'
+}
+
+const RUNS = { sort: '-number', include: 'sourceBranchOrTag' }
+
 // A write to an endpoint the client lacks.
 const ANALYTICS_REQUEST = {
     data: {
@@ -79,8 +88,19 @@ const REQUESTS: [string, (client: AppStoreConnect) => Promise<unknown>, string, 
     ['list', c => c.list('/v1/analyticsReports/r1/instances', { 'filter[granularity]': 'DAILY' }), 'GET', '/v1/analyticsReports/r1/instances', { ...LIMIT, 'filter[granularity]': 'DAILY' }, null],
     ['list naming its limit', c => c.list('/v1/analyticsReportInstances/i1/segments', { limit: '10' }), 'GET', '/v1/analyticsReportInstances/i1/segments', { limit: '10' }, null],
     ['getOrAbsent', c => c.getOrAbsent('/v1/analyticsReportRequests/q1'), 'GET', '/v1/analyticsReportRequests/q1', {}, null],
-    ['findApp', c => c.findApp('one.list.app'), 'GET', '/v1/apps', { ...LIMIT, 'filter[bundleId]': 'one.list.app' }, null],
-    ['listBundleIds', c => c.listBundleIds(), 'GET', '/v1/bundleIds', { ...LIMIT, include: 'bundleIdCapabilities' }, null],
+    ['findApp', c => c.findApp('com.example.app'), 'GET', '/v1/apps', { ...LIMIT, 'filter[bundleId]': 'com.example.app' }, null],
+    [
+        'listBundleIds',
+        c => c.listBundleIds(),
+        'GET',
+        '/v1/bundleIds',
+        {
+            ...LIMIT,
+            include: 'bundleIdCapabilities',
+            'limit[bundleIdCapabilities]': '50'
+        },
+        null
+    ],
     [
         'listBuilds',
         c => c.listBuilds('app1'),
@@ -88,13 +108,36 @@ const REQUESTS: [string, (client: AppStoreConnect) => Promise<unknown>, string, 
         '/v1/builds',
         {
             ...LIMIT,
-            'filter[app]': 'app1',
-            sort: '-uploadedDate',
-            include: 'preReleaseVersion'
+            ...TESTER_BUILDS,
+            'filter[app]': 'app1'
         },
         null
     ],
-    ['buildBetaState', c => c.buildBetaState('b1'), 'GET', '/v1/buildBetaDetails', { ...LIMIT, 'filter[build]': 'b1' }, null],
+    [
+        'listBuilds still on TestFlight',
+        c => c.listBuilds('app1', { expired: false }),
+        'GET',
+        '/v1/builds',
+        {
+            ...LIMIT,
+            ...TESTER_BUILDS,
+            'filter[app]': 'app1',
+            'filter[expired]': 'false'
+        },
+        null
+    ],
+    [
+        'listBuilds, the newest few',
+        c => c.listBuilds('app1', { count: 3 }),
+        'GET',
+        '/v1/builds',
+        {
+            limit: '3',
+            ...TESTER_BUILDS,
+            'filter[app]': 'app1'
+        },
+        null
+    ],
     ['listBetaGroups', c => c.listBetaGroups('app1'), 'GET', '/v1/betaGroups', { ...LIMIT, 'filter[app]': 'app1' }, null],
     ['listBetaTesters', c => c.listBetaTesters('g1'), 'GET', '/v1/betaGroups/g1/betaTesters', LIMIT, null],
     ['listCertificates', c => c.listCertificates(), 'GET', '/v1/certificates', LIMIT, null],
@@ -102,7 +145,7 @@ const REQUESTS: [string, (client: AppStoreConnect) => Promise<unknown>, string, 
     ['listProfiles', c => c.listProfiles(), 'GET', '/v1/profiles', { ...LIMIT, 'fields[profiles]': 'name,profileType,profileState,uuid,expirationDate,profileContent' }, null],
     [
         'createBundleId',
-        c => c.createBundleId('one.list.app', 'List One', 'UNIVERSAL'),
+        c => c.createBundleId('com.example.app', 'Example', 'UNIVERSAL'),
         'POST',
         '/v1/bundleIds',
         {},
@@ -110,8 +153,8 @@ const REQUESTS: [string, (client: AppStoreConnect) => Promise<unknown>, string, 
             data: {
                 type: 'bundleIds',
                 attributes: {
-                    identifier: 'one.list.app',
-                    name: 'List One',
+                    identifier: 'com.example.app',
+                    name: 'Example',
                     platform: 'UNIVERSAL'
                 }
             }
@@ -250,34 +293,64 @@ const REQUESTS: [string, (client: AppStoreConnect) => Promise<unknown>, string, 
     ['listAppInfos', c => c.listAppInfos('app1'), 'GET', '/v1/apps/app1/appInfos', LIMIT, null],
     ['listLocalizations of the app information', c => c.listLocalizations('appInfoLocalizations', 'i1'), 'GET', '/v1/appInfos/i1/appInfoLocalizations', LIMIT, null],
     ['listLocalizations of a version', c => c.listLocalizations('appStoreVersionLocalizations', 'v1'), 'GET', '/v1/appStoreVersions/v1/appStoreVersionLocalizations', LIMIT, null],
+    ['listLocalizations of a build', c => c.listLocalizations('betaBuildLocalizations', 'b1'), 'GET', '/v1/builds/b1/betaBuildLocalizations', LIMIT, null],
     [
         'createLocalization of the app information',
-        c => c.createLocalization('appInfoLocalizations', 'i1', { locale: 'de-DE', name: 'Liste' }),
+        c => c.createLocalization('appInfoLocalizations', 'i1', { locale: 'de-DE', name: 'Beispiel' }),
         'POST',
         '/v1/appInfoLocalizations',
         {},
         {
             data: {
                 type: 'appInfoLocalizations',
-                attributes: { locale: 'de-DE', name: 'Liste' },
+                attributes: { locale: 'de-DE', name: 'Beispiel' },
                 relationships: { appInfo: { data: { type: 'appInfos', id: 'i1' } } }
             }
         }
     ],
     [
         'createLocalization of a version',
-        c => c.createLocalization('appStoreVersionLocalizations', 'v1', { locale: 'de-DE', description: 'Listen' }),
+        c => c.createLocalization('appStoreVersionLocalizations', 'v1', { locale: 'de-DE', description: 'Beschreibung' }),
         'POST',
         '/v1/appStoreVersionLocalizations',
         {},
         {
             data: {
                 type: 'appStoreVersionLocalizations',
-                attributes: { locale: 'de-DE', description: 'Listen' },
+                attributes: { locale: 'de-DE', description: 'Beschreibung' },
                 relationships: { appStoreVersion: { data: { type: 'appStoreVersions', id: 'v1' } } }
             }
         }
     ],
+    [
+        'createLocalization of a build',
+        c => c.createLocalization('betaBuildLocalizations', 'b1', { locale: 'de-DE', whatsNew: 'Bitte testen' }),
+        'POST',
+        '/v1/betaBuildLocalizations',
+        {},
+        {
+            data: {
+                type: 'betaBuildLocalizations',
+                attributes: { locale: 'de-DE', whatsNew: 'Bitte testen' },
+                relationships: { build: { data: { type: 'builds', id: 'b1' } } }
+            }
+        }
+    ],
+    [
+        'updateLocalization of a build',
+        c => c.updateLocalization('betaBuildLocalizations', 'l3', { whatsNew: 'Try the new build' }),
+        'PATCH',
+        '/v1/betaBuildLocalizations/l3',
+        {},
+        {
+            data: {
+                type: 'betaBuildLocalizations',
+                id: 'l3',
+                attributes: { whatsNew: 'Try the new build' }
+            }
+        }
+    ],
+    ['deleteLocalization of a build', c => c.deleteLocalization('betaBuildLocalizations', 'l3'), 'DELETE', '/v1/betaBuildLocalizations/l3', {}, null],
     [
         'updateLocalization, writing promotional text',
         c => c.updateLocalization('appStoreVersionLocalizations', 'l1', { promotionalText: 'Now with more' }),
@@ -347,7 +420,13 @@ const REQUESTS: [string, (client: AppStoreConnect) => Promise<unknown>, string, 
                 attributes: { submitted: true }
             }
         }
-    ]
+    ],
+    ['findCiProduct', c => c.findCiProduct('app1'), 'GET', '/v1/apps/app1/ciProduct', {}, null],
+    ['listCiWorkflows', c => c.listCiWorkflows('p1'), 'GET', '/v1/ciProducts/p1/workflows', LIMIT, null],
+    ['listCiBuildRuns', c => c.listCiBuildRuns('w1'), 'GET', '/v1/ciWorkflows/w1/buildRuns', { ...LIMIT, ...RUNS }, null],
+    ['listCiBuildRuns, the newest few', c => c.listCiBuildRuns('w1', 5), 'GET', '/v1/ciWorkflows/w1/buildRuns', { limit: '5', ...RUNS }, null],
+    ['listCiBuildActions', c => c.listCiBuildActions('r1'), 'GET', '/v1/ciBuildRuns/r1/actions', LIMIT, null],
+    ['listCiBuildRunBuilds', c => c.listCiBuildRunBuilds('r1'), 'GET', '/v1/ciBuildRuns/r1/builds', { ...LIMIT, ...TESTER_BUILDS }, null]
 ]
 
 describe('requests', () => {
@@ -384,6 +463,30 @@ describe('transport', () => {
         expect(sent.map(s => s.url)).toEqual(['https://api.appstoreconnect.apple.com/v1/analyticsReportRequests/q1/reports?limit=200&include=instances', next])
     })
 
+    test('a count reads one page when that holds it, however many more the answer links to', async () => {
+        const { fetch, requests: sent } = recordingFetch(() =>
+            Response.json({
+                data: [resource('ciBuildRuns', 'r2', {}), resource('ciBuildRuns', 'r1', {})],
+                links: { self: 'x', next: 'https://api.appstoreconnect.apple.com/v1/ciWorkflows/w1/buildRuns?limit=2&sort=-number&cursor=Mg' }
+            })
+        )
+        const { data } = await clientOver(fetch).list('/v1/ciWorkflows/w1/buildRuns', { sort: '-number' }, 2)
+        expect(data.map(r => r.id)).toEqual(['r2', 'r1'])
+        expect(sent.map(s => s.url)).toEqual(['https://api.appstoreconnect.apple.com/v1/ciWorkflows/w1/buildRuns?limit=2&sort=-number'])
+    })
+
+    test('a count follows the cursor until it holds that many, and answers exactly those', async () => {
+        const next = 'https://api.appstoreconnect.apple.com/v1/ciWorkflows/w1/buildRuns?limit=3&cursor=Mg'
+        const pages = [
+            { data: [resource('ciBuildRuns', 'r5', {}), resource('ciBuildRuns', 'r4', {})], links: { self: 'x', next } },
+            { data: [resource('ciBuildRuns', 'r3', {}), resource('ciBuildRuns', 'r2', {})], links: { self: next, next: `${next}&cursor=NA` } }
+        ]
+        const { fetch, requests: sent } = recordingFetch(() => Response.json(pages.shift()))
+        const { data } = await clientOver(fetch).list('/v1/ciWorkflows/w1/buildRuns', {}, 3)
+        expect(data.map(r => r.id)).toEqual(['r5', 'r4', 'r3'])
+        expect(sent.map(s => s.url)).toEqual(['https://api.appstoreconnect.apple.com/v1/ciWorkflows/w1/buildRuns?limit=3', next])
+    })
+
     test('a collection is refused a query in its path, before any request', async () => {
         const { fetch, requests: sent } = recordingFetch(EMPTY)
         await expect(clientOver(fetch).list('/v1/analyticsReports/r1/instances?filter[granularity]=DAILY')).rejects.toThrow('list takes its query as params, not in the path: /v1/analyticsReports/r1/instances?filter[granularity]=DAILY')
@@ -406,33 +509,147 @@ describe('transport', () => {
         const one = { data: { type: 'builds', id: 'b1' } }
         const many = {
             data: [
-                { type: 'bundleIdCapabilities', id: 'c1' },
-                { type: 'bundleIdCapabilities', id: 'c2' }
-            ]
+                { type: 'bundleIdCapabilities', id: 'c2' },
+                { type: 'bundleIdCapabilities', id: 'c1' }
+            ],
+            meta: { paging: { limit: 50 } }
         }
         expect(toOneId(one)).toBe('b1')
         expect([toOneId(many), toOneId({ data: null }), toOneId(undefined)]).toEqual([null, null, null])
-        expect(toManyIds(many)).toEqual(['c1', 'c2'])
+        expect(toManyIds(many)).toEqual(['c2', 'c1'])
         expect([toManyIds(one), toManyIds(undefined)]).toEqual([[], []])
 
         // By type as well as id: a companion of another type sharing the id is
         // not the one pointed at.
         const build = resource('builds', 'b1', { version: '7' })
-        const byBuild = includedBy({ data: [], included: [resource('preReleaseVersions', 'b1', { version: '1.2' }), build] }, 'builds')
-        expect(byBuild(one)).toEqual(build)
-        expect([byBuild({ data: { type: 'builds', id: 'b9' } }), byBuild(undefined)]).toEqual([null, null])
+        const byBuild = includedBy<{ version: string }>({ data: [], included: [resource('preReleaseVersions', 'b1', { version: '1.2' }), build] }, 'builds')
+        expect(byBuild.one(one)).toEqual(build)
+        expect([byBuild.one({ data: null }), byBuild.one(undefined)]).toEqual([null, null])
+
+        const capabilities = [resource('bundleIdCapabilities', 'c1', { capabilityType: 'PUSH_NOTIFICATIONS' }), resource('bundleIdCapabilities', 'c2', { capabilityType: 'ICLOUD' })]
+        const byCapability = includedBy<{ capabilityType: string }>({ data: [], included: capabilities }, 'bundleIdCapabilities')
+        expect(byCapability.many(many).map(c => c.attributes.capabilityType)).toEqual(['ICLOUD', 'PUSH_NOTIFICATIONS'])
+        expect(byCapability.many(undefined)).toEqual([])
+    })
+
+    test('a linkage to a companion the page does not include throws', () => {
+        const byBuild = includedBy({ data: [], included: [resource('preReleaseVersions', 'b9', {})] }, 'builds')
+        expect(() => byBuild.one({ data: { type: 'builds', id: 'b9' } })).toThrow('the page includes no builds b9')
+        expect(() => byBuild.many({ data: [{ type: 'builds', id: 'b9' }], meta: { paging: { limit: 50 } } })).toThrow('the page includes no builds b9')
+    })
+
+    test('a to-many linkage reaching the limit it reports throws, since more may have been cut', () => {
+        const capped = {
+            data: [
+                { type: 'betaBuildLocalizations', id: 'l1' },
+                { type: 'betaBuildLocalizations', id: 'l2' }
+            ],
+            meta: { paging: { limit: 2 } }
+        }
+        expect(() => toManyIds(capped)).toThrow('a to-many relationship links 2 companions, its limit, and may have lost more')
+    })
+
+    test('a to-many linkage reporting no limit throws, since whether it links them all is unknown', () => {
+        expect(() => toManyIds({ data: [{ type: 'betaBuildLocalizations', id: 'l1' }] })).toThrow('a to-many relationship links 1 companions and reports no limit')
+    })
+
+    test('an empty to-many linkage links none, whether or not it reports a limit', () => {
+        expect([toManyIds({ data: [] }), toManyIds({ data: [], meta: { paging: { limit: 50 } } })]).toEqual([[], []])
     })
 })
 
+// What a tester sees of a build, out of what the build calls answer.
+const testerView = ({ id, train, betaDetail, whatToTest }: Awaited<ReturnType<AppStoreConnect['listBuilds']>>[number]) => ({
+    id,
+    train,
+    betaDetail,
+    whatToTest
+})
+
+const TAG: ScmGitReference = {
+    name: 'v1.2',
+    canonicalName: 'refs/tags/v1.2',
+    isDeleted: false,
+    kind: 'TAG'
+}
+
+// A run, linked to the branch or tag it built where it names one.
+const run = (id: string, reference?: string) => resource('ciBuildRuns', id, { number: 12 }, reference === undefined ? undefined : { sourceBranchOrTag: { data: { type: 'scmGitReferences', id: reference } } })
+
 describe('answers', () => {
-    test('a build carries the train it was uploaded under, or null for none', async () => {
+    test('a build carries its train or null for none, its beta detail, and its What to Test by locale', async () => {
         const { fetch } = routed({
-            'GET /v1/builds': collection([resource('builds', 'b2', { version: '7' }, { preReleaseVersion: { data: { type: 'preReleaseVersions', id: 'p1' } } }), resource('builds', 'b1', { version: '6' })], [resource('preReleaseVersions', 'p1', { version: '1.2', platform: 'IOS' })])
+            'GET /v1/builds': testerBuilds(
+                {
+                    id: 'b2',
+                    attributes: { version: '7' },
+                    train: '1.2',
+                    whatToTest: { 'en-US': 'Try the new build', 'de-DE': null }
+                },
+                { id: 'b1', attributes: { version: '6' } }
+            )
         })
-        expect((await clientOver(fetch).listBuilds('app1')).map(b => [b.id, b.train])).toEqual([
-            ['b2', '1.2'],
-            ['b1', null]
+        expect((await clientOver(fetch).listBuilds('app1')).map(testerView)).toEqual([
+            {
+                id: 'b2',
+                train: '1.2',
+                betaDetail: BETA_DETAIL,
+                whatToTest: { 'en-US': 'Try the new build', 'de-DE': null }
+            },
+            {
+                id: 'b1',
+                train: null,
+                betaDetail: BETA_DETAIL,
+                whatToTest: {}
+            }
         ])
+    })
+
+    test("a run's builds are answered as an app's are", async () => {
+        const { fetch } = routed({
+            'GET /v1/ciBuildRuns/r1/builds': testerBuilds({
+                id: 'b2',
+                attributes: { version: '12' },
+                train: '1.2',
+                whatToTest: { 'en-US': 'Try the new build' }
+            })
+        })
+        expect((await clientOver(fetch).listCiBuildRunBuilds('r1')).map(testerView)).toEqual([
+            {
+                id: 'b2',
+                train: '1.2',
+                betaDetail: BETA_DETAIL,
+                whatToTest: { 'en-US': 'Try the new build' }
+            }
+        ])
+    })
+
+    test('a build answered without its beta detail throws', async () => {
+        const { fetch } = routed({ 'GET /v1/builds': collection([resource('builds', 'b1', { version: '6' })]) })
+        await expect(clientOver(fetch).listBuilds('app1')).rejects.toThrow('build b1 has no beta detail')
+    })
+
+    test('a run carries the branch or tag it built', async () => {
+        const { fetch } = routed({ 'GET /v1/ciWorkflows/w1/buildRuns': collection([run('r2', 'g1'), run('r1', 'g1')], [resource('scmGitReferences', 'g1', TAG)]) })
+        expect((await clientOver(fetch).listCiBuildRuns('w1')).map(r => [r.id, r.sourceBranchOrTag])).toEqual([
+            ['r2', TAG],
+            ['r1', TAG]
+        ])
+    })
+
+    test('one run, answered as a workflow answers its runs', async () => {
+        const { fetch, requests: sent } = routed({ 'GET /v1/ciBuildRuns/r1': { data: run('r1', 'g1'), included: [resource('scmGitReferences', 'g1', TAG)] } })
+        expect(await clientOver(fetch).ciBuildRun('r1')).toMatchObject({
+            id: 'r1',
+            attributes: { number: 12 },
+            sourceBranchOrTag: TAG
+        })
+        expect(Object.fromEntries(new URL(sent[0]?.url ?? '').searchParams)).toEqual({ include: 'sourceBranchOrTag' })
+    })
+
+    test('a run answered without a branch or tag throws', async () => {
+        const { fetch } = routed({ 'GET /v1/ciWorkflows/w1/buildRuns': collection([run('r1')]) })
+        await expect(clientOver(fetch).listCiBuildRuns('w1')).rejects.toThrow('run r1 has no source branch or tag')
     })
 
     test('a version carries the build attached to it, or null for none', async () => {
@@ -466,13 +683,13 @@ describe('answers', () => {
 
     test('the app of a bundle id, or null when App Store Connect holds no record', async () => {
         const app = resource('apps', 'app1', {
-            name: 'List One',
-            bundleId: 'one.list.app',
-            sku: 'L1',
+            name: 'Example',
+            bundleId: 'com.example.app',
+            sku: 'EXAMPLE1',
             primaryLocale: 'en-US'
         })
-        expect(await clientOver(routed({ 'GET /v1/apps': collection([app]) }).fetch).findApp('one.list.app')).toEqual(app)
-        expect(await clientOver(routed({ 'GET /v1/apps': collection([]) }).fetch).findApp('one.list.app')).toBeNull()
+        expect(await clientOver(routed({ 'GET /v1/apps': collection([app]) }).fetch).findApp('com.example.app')).toEqual(app)
+        expect(await clientOver(routed({ 'GET /v1/apps': collection([]) }).fetch).findApp('com.example.app')).toBeNull()
     })
 })
 

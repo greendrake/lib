@@ -31,7 +31,7 @@ const FLING_SAMPLE_WINDOW_MS = 100
 </script>
 <script setup lang="ts" generic="T extends Record<string, unknown>">
 import { ref, computed, watch, onMounted, onUnmounted, type Ref } from 'vue'
-import { useSelection, useWidthDrag, capturePointer, messages, TOUCH_PAN_SLOP_PX } from '@greendrake/ui'
+import { itemStepper, useRenderedResize, useSelection, useWidthDrag, capturePointer, messages, TOUCH_PAN_SLOP_PX } from '@greendrake/ui'
 import { rowKeyOf, valueAt, type Props, type DropTarget, type RowPosition, type VisibleRange, type InfiniteScrollTableExposed } from './InfiniteScrollTable.types'
 import { latestOnly } from './latestOnly'
 import DataCell from './DataCell.vue'
@@ -92,8 +92,9 @@ const keyOf = (record: T): string | number => rowKeyOf(record, props.rowKey)
 const selectionItems = computed<Record<string, unknown>[]>(() => filteredSortedData.value.map(record => ({ key: keyOf(record) })))
 const selection = props.selectable ? useSelection(selectionItems, 'key') : null
 
+// Scrolls the row at the index among all there are into view.
 function scrollToIndex(index: number): void {
-    if (index < 0 || maxScrollOffset.value <= 0) return
+    if (maxScrollOffset.value <= 0) return
     const rowTop = index * props.rowHeight
     const rowBottom = rowTop + props.rowHeight
     let offset = pixelOffset.value
@@ -148,9 +149,11 @@ function onRowPointerUp(record: T, e: PointerEvent): void {
     selection.replace(keyOf(record))
 }
 
+// The cursor's index the keys move to is one in the buffer.
 function onTableKeyDown(e: KeyboardEvent): void {
     if (!selection) return
-    scrollToIndex(selection.onKeyDown(e))
+    const index = selection.onKeyDown(e)
+    if (index !== -1) scrollToIndex(bufferStart.value + index)
 }
 
 const initColWidths = (): void => {
@@ -214,10 +217,11 @@ const visibleRecords = computed(() => {
 // True while the viewport overlaps records the buffer doesn't hold — i.e. the
 // user is looking at rows that still have to arrive. Drives the spinner and the
 // display-hold below, and flips off by itself the moment the data lands,
-// whatever its source (network fetch, ApiWrapper response cache). This is
-// deliberately DERIVED state: the `loading` ref belongs to the loader/ApiWrapper
-// (true only while a call is in flight) and must not be written here — a cached
-// response never flips it, so a component that pre-set it true would stall.
+// whatever its source (a network fetch, or a response the loader serves from a
+// cache). This is deliberately DERIVED state: the `loading` ref belongs to the
+// loader (true only while a call is in flight) and must not be written here —
+// a cached response never flips it, so a component that pre-set it true would
+// stall.
 // The render window is clamped to the dataset tail: past-the-end positions at
 // the bottom of the list are not a gap.
 const hasVisibleGaps = computed(() => {
@@ -585,28 +589,20 @@ const updateHeight = (): void => {
     }
 }
 
-let resizeObserver: ResizeObserver | null = null
-
 // Lifecycle
 onMounted(() => {
     updateHeight()
     loadBuffer(0)
-
-    if (containerRef.value && !props.visibleHeight) {
-        resizeObserver = new ResizeObserver(() => {
-            updateHeight()
-        })
-        resizeObserver.observe(containerRef.value)
-    }
 })
+
+// A table not rendered (hidden, or kept aside by KeepAlive) keeps the height
+// it had, and with it its rows and scroll.
+useRenderedResize(containerRef, updateHeight)
 
 onUnmounted(() => {
     stopFling()
     if (debounceTimer.value) {
         clearTimeout(debounceTimer.value)
-    }
-    if (resizeObserver) {
-        resizeObserver.disconnect()
     }
 })
 
@@ -638,10 +634,10 @@ watch(
 )
 
 // Expose methods for parent components
-// `background` marks a re-read nobody asked for (a live binding answering a
-// push or a reconnect): it reaches the loader, which decides what a quiet
-// request looks like. The promise is returned so such a binding can tell when
-// the read is done and what it did — a foreground press ignores it.
+// `background` marks a re-read nobody asked for (the app re-reading after a
+// server push or a dropped connection): it reaches the loader, which decides
+// what a quiet request looks like. The promise is returned so the app can tell
+// when the read is done and what it did — a foreground press ignores it.
 const refresh = (background = false): Promise<void> => {
     hasAllRecords.value = false
     baseline.value = null
@@ -774,6 +770,25 @@ const getRow = (keyValue: string | number): T | undefined => {
     return filteredSortedData.value.find(r => keyOf(r) === keyValue) ?? (hasAllRecords.value ? fullDataset.value.find(r => keyOf(r) === keyValue) : undefined)
 }
 
+// The rows' places among all there are; one is brought into sight with the
+// buffer around it loaded, where the buffer held lacks it — loaded anew even
+// from the offset it was loaded from, which rows taken out of it have shrunk.
+const stepper = itemStepper<T>({
+    held: () => filteredSortedData.value,
+    start: () => bufferStart.value,
+    total: () => totalRecords.value,
+    keyOf,
+    load: place => {
+        const scrollingDown = place > bufferStart.value
+        lastRequestOffset.value = null
+        return loadBuffer(place, scrollingDown)
+    },
+    show: (record, place) => {
+        selection?.replace(keyOf(record))
+        scrollToIndex(place)
+    }
+})
+
 // Whether changing the text filter to `value` would be served from the in-memory
 // dataset rather than a remote fetch — same predicate the filter watcher uses to
 // route the change. Lets a consumer (e.g. its SearchField) debounce a purely local
@@ -789,6 +804,7 @@ const exposed: InfiniteScrollTableExposed<T> = {
     resort,
     getRow,
     willFilterLocally,
+    ...stepper,
     selected: selection?.selected
 }
 defineExpose(exposed)

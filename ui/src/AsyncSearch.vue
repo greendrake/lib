@@ -3,7 +3,7 @@ import type { Ref } from 'vue'
 import type { SearchResultItem } from './AsyncSearchResults.vue'
 
 // isSearching is handed to the search function so it can drive the spinner
-// for exactly the duration of its backend call (e.g. via an api pendingRef).
+// for exactly the duration of its backend call.
 export type SearchFunction = (query: string, isSearching: Ref<boolean>) => Promise<SearchResultItem[]>
 </script>
 <script setup lang="ts">
@@ -101,7 +101,7 @@ const executeSearch = async () => {
     closeResults()
     if (currentSearchId === searchID && !!query.value) {
         if (isNarrow.value) {
-            // Full-width panel under the input (F9/F14) — rendered in this
+            // Full-width panel under the input — rendered in this
             // component's template, so the footer slot and pick handling are
             // shared with the popper path.
             if (!inModal) {
@@ -220,12 +220,15 @@ defineExpose({
         border-top: 1px solid var(--border-color);
 
         // Pinned variant: takes the viewport over from the input's bottom edge
-        // down to the bottom nav, so the whole remaining screen is results.
+        // down to its bottom edge, so the whole remaining screen is results. A
+        // bottom nav floats over it, the panel's end padded to scroll its last
+        // result clear of the bar.
         &--pinned {
             position: fixed;
             left: 0;
             right: 0;
-            bottom: calc(var(--bottomnav-height, 0px) + var(--safe-area-inset-bottom, 0px));
+            bottom: 0;
+            padding-bottom: var(--bottomnav-clearance, var(--safe-area-inset-bottom, 0px));
             z-index: z('sticky');
             overflow-y: auto;
             .AsyncSearchResults {

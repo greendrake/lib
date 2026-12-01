@@ -12,11 +12,11 @@ export interface SelectBoxOption<T extends string | number = string | number> {
 import { computed, ref, watch, nextTick, onUnmounted } from 'vue'
 import { hasFinePointer } from '@greendrake/util/browser'
 import { messages } from './messages'
+import { swallowEscapeUp } from './modalStack'
 
 // Single-select dropdown: string|number values, optional clear button,
 // optional type-to-filter, full keyboard support (arrows/Enter/Escape).
-// Themable via the --vs-* CSS custom properties (the same contract app skins
-// already target).
+// Themable via the --vs-* CSS custom properties.
 const props = withDefaults(
     defineProps<{
         options: SelectBoxOption<T>[]
@@ -45,8 +45,8 @@ const props = withDefaults(
 const model = defineModel<T | null>({ default: null })
 
 // Fired on every menu selection, including re-picking the already-selected
-// option (which produces no update:modelValue). Hosts that commit an action on
-// pick (e.g. the location modal's instant-apply) listen to this, not the model.
+// option (which produces no update:modelValue). A parent that acts on each
+// pick listens to this, not the model.
 const emit = defineEmits<{ pick: [value: T] }>()
 
 const root = ref<HTMLElement | null>(null)
@@ -221,11 +221,8 @@ const moveFocus = (dir: 1 | -1) => {
     }
 }
 
-// Escape must close only this dropdown, not any modal hosting it. The modal
-// stack listens for keyup on document, so consuming the keydown alone is not
-// enough — the matching keyup is swallowed too.
-let swallowEscapeUp = false
-
+// Escape must close only this dropdown, not any modal hosting it: the
+// keydown goes no further, and the stack never sees the keyup.
 const onKeyDown = (e: KeyboardEvent) => {
     switch (e.key) {
         case 'ArrowDown':
@@ -251,17 +248,10 @@ const onKeyDown = (e: KeyboardEvent) => {
         case 'Escape':
             if (menuOpen.value) {
                 e.stopPropagation()
-                swallowEscapeUp = true
+                swallowEscapeUp()
                 close()
             }
             break
-    }
-}
-
-const onKeyUp = (e: KeyboardEvent) => {
-    if (e.key === 'Escape' && swallowEscapeUp) {
-        e.stopPropagation()
-        swallowEscapeUp = false
     }
 }
 
@@ -316,12 +306,11 @@ const watchViewport = (on: boolean): void => {
 watch(menuOpen, watchViewport)
 onUnmounted(() => watchViewport(false))
 
-// Programmatic open, for hosts that summon the menu from outside the control
-// (e.g. the location modal dropping the list when its option row is chosen).
+// Programmatic open, for a parent that opens the menu from outside the control.
 defineExpose({ open })
 </script>
 <template>
-    <div ref="root" class="SelectBox" :class="{ 'SelectBox--open': menuOpen, 'SelectBox--disabled': disabled }" @keydown="onKeyDown" @keyup="onKeyUp">
+    <div ref="root" class="SelectBox" :class="{ 'SelectBox--open': menuOpen, 'SelectBox--disabled': disabled }" @keydown="onKeyDown">
         <div class="SelectBox__control" role="combobox" :aria-label="ariaLabel ?? placeholder" :aria-expanded="menuOpen" :aria-disabled="disabled || undefined" :tabindex="disabled ? undefined : 0" @click="onControlClick">
             <!-- The committed value must stay evident while open: echo it as the
                  filter input's placeholder until the user types. -->
@@ -388,9 +377,9 @@ defineExpose({ open })
 
     &__placeholder {
         // Muted by colour rather than by transparency: a placeholder is text a
-        // reader has to read, and 0.6 of the control's own colour lands below
-        // the contrast bar on every surface this control sits on. The app's
-        // muted token is a colour its theme has already had to defend.
+        // reader has to read, and 0.6 opacity of the control's colour can fall
+        // below the contrast minimum. `--font-color-muted` is a colour the app
+        // picks to meet it.
         color: var(--font-color-muted, var(--vs-text-color, inherit));
     }
 

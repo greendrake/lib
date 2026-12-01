@@ -17,7 +17,8 @@ export interface DetailLoader<T> {
  * The detail-pane fetch skeleton: load on mount, re-load whenever the id
  * changes, expose data/loading/error. Error handling stays local — the
  * fetcher's rejection message lands in the `error` ref for in-pane display,
- * never in a global toast — so pass a silent api call as the fetcher.
+ * never in a global toast — so pass a fetcher that reports no error globally
+ * itself.
  * Responses that arrive after the id has moved on are discarded.
  */
 export const useDetailLoader = <T, Id>(id: WatchSource<Id>, fetcher: (id: Id) => Promise<T>): DetailLoader<T> => {

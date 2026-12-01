@@ -39,10 +39,12 @@ export interface CallContext<P> {
     // credential named.
     principal: P | null
     clientIp: string
-    // Aborted when the caller goes away — an HTTP client disconnecting, a
-    // WebSocket closing, an abort naming the call — so handlers pass it to
-    // whatever I/O they do, and work nobody is waiting for is abandoned rather
-    // than run to completion.
+    // Aborted when the client aborts the call by its nonce, over a WebSocket.
+    // A client going away — a socket closing, an HTTP client disconnecting —
+    // does not abort it: the call runs to the end, since one cut short could
+    // stop a write half done with the client unable to tell whether it took
+    // effect. Handlers pass it to the I/O a call may abandon at its client's
+    // word.
     signal: AbortSignal
     // The caller's socket, for a method that subscribes it. Null for a call
     // that came over HTTP: there is no connection to push to afterwards.
@@ -164,5 +166,5 @@ export interface IncomingRequest extends RpcRequest {
 }
 
 // What arrives on a socket: a request, an abort naming an earlier request's
-// nonce, or both in one frame.
-export type IncomingFrame = Partial<IncomingRequest> & { abort?: string }
+// nonce, or both in one frame. An HTTP body holds the request alone.
+export type IncomingFrame = (IncomingRequest & { abort?: string }) | { method?: undefined; abort: string }

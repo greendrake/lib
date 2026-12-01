@@ -20,6 +20,7 @@ interface ApiMethods {
     whoami: () => string | null
     whereFrom: () => string
     hang: (args: { label: string }) => never
+    outlive: (args: { label: string }) => void
     watch: (args: { topic: string }) => void
     unwatch: (args: { topic: string }) => void
     'watch.later': (args: { topic: string }) => void
@@ -36,10 +37,43 @@ interface Subscriber {
     seen: string[]
 }
 
-// Settled when the `hang` call labelled so learns its caller has gone or
-// aborted it.
+// Settled when the `hang` call labelled so learns its caller aborted it.
 const abortWaiters = new Map<string, () => void>()
 const aborted = (label: string): Promise<void> => new Promise(resolve => abortWaiters.set(label, resolve))
+
+// The `outlive` call labelled so: settling `running` once its handler runs,
+// held until the test releases it — once its caller has gone — and then
+// reporting whether its signal was aborted by then.
+interface Outliving {
+    start: () => void
+    released: Promise<void>
+    report: (aborted: boolean) => void
+}
+const outliving = new Map<string, Outliving>()
+const outlive = (label: string): { running: Promise<void>; release: () => void; signalAborted: Promise<boolean> } => {
+    let start = (): void => {}
+    let release = (): void => {}
+    let report = (_aborted: boolean): void => {}
+    const running = new Promise<void>(resolve => {
+        start = resolve
+    })
+    const released = new Promise<void>(resolve => {
+        release = resolve
+    })
+    const signalAborted = new Promise<boolean>(resolve => {
+        report = resolve
+    })
+    outliving.set(label, {
+        start,
+        released,
+        report
+    })
+    return {
+        running,
+        release,
+        signalAborted
+    }
+}
 
 // Released by the test that needs a handler to join only after its caller has
 // gone.
@@ -80,6 +114,19 @@ const methods: MethodDefs<ApiMethods, string> = {
                 ctx.signal.addEventListener('abort', () => abortWaiters.get(label)?.(), { once: true })
             })
     },
+    outlive: {
+        auth: 'none',
+        args: labelled,
+        handler: async (ctx, { label }) => {
+            const call = outliving.get(label)
+            if (!call) {
+                throw new Error(`no outlive call labelled ${label}`)
+            }
+            call.start()
+            await call.released
+            call.report(ctx.signal.aborted)
+        }
+    },
     watch: {
         auth: 'none',
         args: named,
@@ -106,15 +153,32 @@ const api = httpHandler(dispatcher)
 // The sockets as the server sees them, so a test can cut one the way a lost
 // link does rather than closing it politely from the client.
 const serverSockets = new Set<Connection<string>>()
+// Settled once the server has seen the next socket close.
+const closeWaiters: (() => void)[] = []
+const nextClose = (): Promise<void> => new Promise(resolve => closeWaiters.push(resolve))
 const ws = websocketHandler(dispatcher, registry, {
     onOpen: conn => serverSockets.add(conn),
-    onClose: conn => serverSockets.delete(conn)
+    onClose: conn => {
+        serverSockets.delete(conn)
+        closeWaiters.splice(0).forEach(settled => settled())
+    }
 })
+
+// Settled with the next HTTP request the server takes, so a test can see the
+// server learn that its client has disconnected.
+const requestWaiters: ((request: Request) => void)[] = []
+const nextRequest = (): Promise<Request> => new Promise(resolve => requestWaiters.push(resolve))
 
 const server = Bun.serve({
     port: 0,
     websocket: ws.handlers,
-    fetch: (request, srv) => (new URL(request.url).pathname === '/ws' ? ws.upgrade(request, srv) : api(request, srv))
+    fetch: (request, srv) => {
+        if (new URL(request.url).pathname === '/ws') {
+            return ws.upgrade(request, srv)
+        }
+        requestWaiters.splice(0).forEach(taken => taken(request))
+        return api(request, srv)
+    }
 })
 
 // A second handler over a resolver that takes its time, for the ordering test
@@ -149,14 +213,16 @@ afterAll(() => void server.stop(true))
 const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 20))
 
 // A socket speaking the wire by hand, for frames the client never sends.
-const rawSocket = async (url: string): Promise<{ send: (frame: object) => void; response: (id: string) => Promise<unknown>; received: unknown[]; close: () => void }> => {
+// `response` waits for the response carrying `id`, or, given undefined, for
+// the one carrying none: the answer to a frame that is no envelope.
+const rawSocket = async (url: string): Promise<{ send: (frame: unknown) => void; response: (id: string | undefined) => Promise<unknown>; received: unknown[]; close: () => void }> => {
     const socket = new WebSocket(url)
-    const received: { id?: string }[] = []
-    const waiting = new Map<string, (frame: unknown) => void>()
+    const received: { type?: string; id?: string }[] = []
+    const waiting = new Map<string | undefined, (frame: unknown) => void>()
     socket.addEventListener('message', event => {
-        const frame = JSON.parse(String(event.data)) as { id?: string }
+        const frame = JSON.parse(String(event.data)) as { type?: string; id?: string }
         received.push(frame)
-        if (frame.id !== undefined) {
+        if (frame.type === 'response') {
             waiting.get(frame.id)?.(frame)
         }
     })
@@ -205,9 +271,41 @@ describe('HTTP transport', () => {
         expect((await fetch(httpUrl)).status).toBe(405)
     })
 
-    test('a body that is not JSON is answered, not dropped', async () => {
-        const response = await fetch(httpUrl, { method: 'POST', body: '{ not json' })
+    test.each([
+        ['text that is not JSON', '{ not json'],
+        ['a number', '5'],
+        ['null', 'null'],
+        ['an array', '[]'],
+        ['an object naming no method', '{}'],
+        ['a method that is not a string', '{"method":5}'],
+        ['an abort alone, which only a socket carries', '{"abort":"n1"}'],
+        ['a nonce that is not a string', '{"method":"add","nonce":5,"arguments":[{"a":1,"b":1}]}']
+    ])('a body holding %s is answered INVALID_JSON', async (_name, body) => {
+        const response = await fetch(httpUrl, { method: 'POST', body })
         expect(await response.json()).toEqual({ success: false, error: 'INVALID_JSON' })
+    })
+
+    test('a call whose client disconnects runs to the end, its signal unaborted', async () => {
+        const { running, release, signalAborted } = outlive('http')
+        const taken = nextRequest()
+        const client = new AbortController()
+        const sent = fetch(httpUrl, {
+            method: 'POST',
+            body: JSON.stringify({
+                id: '1',
+                method: 'outlive',
+                arguments: [{ label: 'http' }]
+            }),
+            signal: client.signal
+        }).catch(() => {})
+        const request = await taken
+        await running
+        const disconnected = new Promise(resolve => request.signal.addEventListener('abort', resolve, { once: true }))
+        client.abort()
+        await disconnected
+        release()
+        expect(await signalAborted).toBe(false)
+        await sent
     })
 
     test('a codec governs both directions', async () => {
@@ -399,14 +497,132 @@ describe('WebSocket transport', () => {
         pipe.dispose()
     })
 
-    test('a handler learns its caller has gone', async () => {
-        const pipe = new WebSocketPipe({ url: wsUrl })
-        const client = new RpcClient<ApiMethods>(new WsTransport({ pipe }))
-        const gone = aborted('gone')
-        void client.call('hang', { label: 'gone' }).catch(() => {})
-        await settle()
-        pipe.dispose()
+    test('a socket that closes while its token resolves is bound as no one, and stays out of the registry', async () => {
+        const audience = new ConnRegistry<string>()
+        let entered!: () => void
+        const resolving = new Promise<void>(resolve => (entered = resolve))
+        let release!: () => void
+        const released = new Promise<void>(resolve => (release = resolve))
+        const lateServer = wsServer(
+            websocketHandler(
+                createDispatcher(methods, {
+                    auth: {
+                        // Answers once released, whatever its signal says.
+                        resolveToken: async () => {
+                            entered()
+                            await released
+                            return OPERATOR
+                        }
+                    }
+                }),
+                audience
+            )
+        )
+        const seen: boolean[] = []
+        audience.onPresence(present => seen.push(present))
+        const socket = await rawSocket(`ws://localhost:${lateServer.port}/`)
+        socket.send({
+            id: '1',
+            method: 'auth.token',
+            arguments: [KEY]
+        })
+        await resolving
+        const gone = new Promise<void>(resolve => audience.onPresence(present => !present && resolve()))
+        socket.close()
         await gone
+        release()
+        await settle()
+        expect(audience.size).toBe(0)
+        expect(seen).toEqual([true, false])
+        await lateServer.stop(true)
+    })
+
+    test('a call whose socket closes runs to the end, its signal unaborted', async () => {
+        const { running, release, signalAborted } = outlive('socket')
+        const socket = await rawSocket(wsUrl)
+        const closed = nextClose()
+        socket.send({
+            id: '1',
+            method: 'outlive',
+            arguments: [{ label: 'socket' }]
+        })
+        await running
+        socket.close()
+        await closed
+        release()
+        expect(await signalAborted).toBe(false)
+    })
+
+    test.each<[string, unknown]>([
+        ['a number', 5],
+        ['null', null],
+        ['an array', []],
+        ['an object naming no method and no abort', {}],
+        ['a method that is not a string', { id: '1', method: 5 }],
+        ['an abort that is not a string', { abort: 5 }],
+        [
+            'a nonce that is not a string',
+            {
+                id: '1',
+                method: 'add',
+                nonce: 5,
+                arguments: [{ a: 1, b: 1 }]
+            }
+        ]
+    ])('a frame holding %s is answered INVALID_JSON, with no id', async (_name, frame) => {
+        const socket = await rawSocket(wsUrl)
+        const answer = socket.response(undefined)
+        socket.send(frame)
+        expect(await answer).toEqual({
+            type: 'response',
+            success: false,
+            error: 'INVALID_JSON'
+        })
+        socket.close()
+    })
+})
+
+describe('a token resolver that fails', () => {
+    // A dispatcher of its own, whose every credential lookup fails, and the
+    // faults it has reported, taken by each test that reads them.
+    const broken = new Error('the session store is down')
+    const faults: [string | null, unknown][] = []
+    const failing = createDispatcher<string>(methods, {
+        auth: { resolveToken: () => Promise.reject(broken) },
+        onFault: (method, error) => faults.push([method, error])
+    })
+    const failingApi = httpHandler(failing)
+    const failingWs = websocketHandler(failing, new ConnRegistry<string>())
+    const failingServer = Bun.serve({
+        port: 0,
+        websocket: failingWs.handlers,
+        fetch: (request, srv) => (new URL(request.url).pathname === '/ws' ? failingWs.upgrade(request, srv) : failingApi(request, srv))
+    })
+    afterAll(() => void failingServer.stop(true))
+
+    test('over HTTP is a fault, answered INTERNAL_ERROR', async () => {
+        const client = new RpcClient<ApiMethods>(new HttpTransport({ url: `http://localhost:${failingServer.port}/api`, headers: () => ({ Authorization: `Bearer ${KEY}` }) }))
+        await expect(client.call('add', { a: 1, b: 1 })).rejects.toThrow(new ApiError('INTERNAL_ERROR'))
+        expect(faults.splice(0)).toEqual([['add', broken]])
+    })
+
+    test('at the handshake is a fault, answered 500', async () => {
+        const response = await fetch(`http://localhost:${failingServer.port}/ws?token=${KEY}`, {
+            headers: {
+                Connection: 'Upgrade',
+                Upgrade: 'websocket'
+            }
+        })
+        expect(response.status).toBe(500)
+        expect(faults.splice(0)).toEqual([[null, broken]])
+    })
+
+    test('on an auth frame is a fault, answered INTERNAL_ERROR', async () => {
+        const pipe = new WebSocketPipe({ url: `ws://localhost:${failingServer.port}/ws` })
+        const transport = new WsTransport({ pipe, auth: tokenAuth })
+        await expect(transport.authenticate(KEY)).rejects.toThrow(new ApiError('INTERNAL_ERROR'))
+        expect(faults.splice(0)).toEqual([['auth.token', broken]])
+        pipe.dispose()
     })
 })
 

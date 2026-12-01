@@ -1,5 +1,6 @@
 import { Emitter } from '@greendrake/util'
 import { WebSocketClosedError } from './errors'
+import { REFUSED_CLOSE_CODE } from './protocol'
 
 export interface WebSocketPipeOptions {
     url: string
@@ -18,6 +19,8 @@ export interface WebSocketPipeOptions {
 export interface WebSocketPipeEvents {
     open: []
     close: [error: WebSocketClosedError]
+    // The server refused this client (REFUSED_CLOSE_CODE): the refusal's code.
+    refused: [code: string]
     message: [raw: string]
     [key: string]: unknown[]
 }
@@ -105,9 +108,22 @@ export class WebSocketPipe extends Emitter<WebSocketPipeEvents> {
     // socket" mean the same thing everywhere: a closed socket left in #ws would
     // let a later drop() run this a second time, arming a second reconnect over
     // the first and orphaning whichever attempt loses.
+    //
+    // A refusal is the exception: the server will not serve this client on
+    // any connection, so it is a disconnection for good, which nothing
+    // rejects. No reconnect is armed and the attempt is not rejected; the
+    // armed promise becomes one that never settles, so every awaiter —
+    // ensureConnected() included — waits, as through an outage, for whatever
+    // the client does about the refusal (typically, replacing itself).
+    // reconnectNow() and drop() find nothing to act on from then on.
     #reportClosed(closed: WebSocketClosedError, rejectAttempt?: (e: unknown) => void): void {
         this.#ws = undefined
         this.emit('close', closed)
+        if (closed.code === REFUSED_CLOSE_CODE) {
+            this.#arm(new Promise<void>(() => {}))
+            this.emit('refused', closed.reason)
+            return
+        }
         rejectAttempt?.(closed)
         if (this.#disposed) {
             return

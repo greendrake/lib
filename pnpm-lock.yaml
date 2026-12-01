@@ -163,18 +163,18 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@greendrake/font-inter>@greendrake/dev-config': 0.7.0
-  '@greendrake/theme>@greendrake/dev-config': 0.7.0
-  '@greendrake/domains>@greendrake/dev-config': 0.7.0
-  '@greendrake/eslint-config>@greendrake/dev-config': 0.7.0
-  ipcam-app>@greendrake/dash: 0.15.0
-  ipcam-app>@greendrake/ipcam: 0.3.0
-  ipcam-app>@greendrake/rpc: 0.11.0
-  ipcam-app>@greendrake/scss-kit: 0.8.0
-  ipcam-app>@greendrake/vite-preset: 0.9.0
-  ipcam-app>@greendrake/dev-config: 0.8.0
-  ipcam-app>@greendrake/e2e: 0.10.0
-  ipcam-app>@greendrake/mse-video: 0.2.1
+  '@greendrake/font-inter@0.8.0>@greendrake/dev-config': 0.7.0
+  '@greendrake/theme@0.8.0>@greendrake/dev-config': 0.7.0
+  '@greendrake/domains@0.7.0>@greendrake/dev-config': 0.7.0
+  '@greendrake/eslint-config@0.8.0>@greendrake/dev-config': 0.7.0
+  ipcam-app@0.4.2>@greendrake/dash: 0.15.0
+  ipcam-app@0.4.2>@greendrake/ipcam: 0.3.0
+  ipcam-app@0.4.2>@greendrake/rpc: 0.11.0
+  ipcam-app@0.4.2>@greendrake/scss-kit: 0.8.0
+  ipcam-app@0.4.2>@greendrake/vite-preset: 0.9.0
+  ipcam-app@0.4.2>@greendrake/dev-config: 0.8.0
+  ipcam-app@0.4.2>@greendrake/e2e: 0.10.0
+  ipcam-app@0.4.2>@greendrake/mse-video: 0.2.1
 
 importers:
 

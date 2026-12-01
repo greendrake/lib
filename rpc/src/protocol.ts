@@ -16,6 +16,11 @@ export const AUTH_TOKEN_METHOD = 'auth.token'
 export const AUTH_LOGOUT_METHOD = 'auth.logout'
 export const TOKEN_PARAM = 'token'
 
+// The close code of a socket whose client the server refused to serve at all,
+// the refusal's code its reason — a release too old for the contract the
+// server speaks, say. In the range RFC 6455 leaves to applications.
+export const REFUSED_CLOSE_CODE = 4000
+
 // The in-band handshake over the reserved methods: what a WsTransport binding
 // its socket to a session token is given.
 export const tokenAuth: WsAuthStrategy = {

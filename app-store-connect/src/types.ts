@@ -41,6 +41,10 @@ export interface Linkage {
 }
 export interface Relationship {
     data?: Linkage | Linkage[] | null
+    // On an included to-many: the most companions `data` links, which
+    // `limit[<relationship>]` sets. Its `total` is left out, as Apple has been
+    // seen answering 0 beside linked companions.
+    meta?: { paging: { limit: number } }
 }
 
 // A collection, every page of it, with whatever `include` asked for alongside.
@@ -91,14 +95,30 @@ export interface Build {
     // is invisible to every tester, however correctly they are set up.
     usesNonExemptEncryption: boolean | null
 }
+// Which builds `listBuilds` reads: only the expired ones, or only the rest; and
+// only the newest `count`.
+export interface BuildQuery {
+    expired?: boolean
+    count?: number
+}
 // The marketing-version train a build was uploaded under.
 export interface PreReleaseVersion {
     version: string
     platform: string
 }
+// Whether internal testers can install a build (READY_FOR_BETA_TESTING,
+// IN_BETA_TESTING), or what holds it.
+export type InternalBetaState = 'PROCESSING' | 'PROCESSING_EXCEPTION' | 'MISSING_EXPORT_COMPLIANCE' | 'READY_FOR_BETA_TESTING' | 'IN_BETA_TESTING' | 'EXPIRED' | 'IN_EXPORT_COMPLIANCE_REVIEW'
+// The same for external testers.
+export type ExternalBetaState = 'PROCESSING' | 'PROCESSING_EXCEPTION' | 'MISSING_EXPORT_COMPLIANCE' | 'READY_FOR_BETA_TESTING' | 'IN_BETA_TESTING' | 'EXPIRED' | 'READY_FOR_BETA_SUBMISSION' | 'IN_EXPORT_COMPLIANCE_REVIEW' | 'WAITING_FOR_BETA_REVIEW' | 'IN_BETA_REVIEW' | 'BETA_REJECTED' | 'BETA_APPROVED' | 'NOT_APPLICABLE'
 export interface BuildBetaDetail {
-    internalBuildState: string
-    externalBuildState: string
+    internalBuildState: InternalBetaState
+    externalBuildState: ExternalBetaState
+}
+// One locale of a build's What to Test, the text TestFlight shows its testers.
+export interface BetaBuildLocalization {
+    locale: string
+    whatsNew: string | null
 }
 export interface BetaGroup {
     name: string
@@ -178,16 +198,83 @@ export interface ReviewSubmissionItem {
     state: string
 }
 
-// The two levels an App Store page is localized at — the app's information
-// (name, subtitle, privacy policy) and a version's (description, keywords,
-// What's New) — are one kind of resource twice over: listed under their parent,
-// created related to it, patched and deleted by their own id. Each is named by
-// its resource type, with the attributes it carries.
+// An app's Xcode Cloud product: what its workflows build.
+export interface CiProduct {
+    name: string
+    productType: 'APP' | 'FRAMEWORK'
+    createdDate: string
+}
+export interface CiWorkflow {
+    name: string
+    description: string
+    isEnabled: boolean
+    lastModifiedDate: string
+}
+export type CiExecutionProgress = 'PENDING' | 'RUNNING' | 'COMPLETE'
+export type CiCompletionStatus = 'SUCCEEDED' | 'FAILED' | 'ERRORED' | 'CANCELED' | 'SKIPPED'
+export interface CiIssueCounts {
+    analyzerWarnings: number
+    errors: number
+    testFailures: number
+    warnings: number
+}
+export interface CiGitUser {
+    displayName: string
+    avatarUrl: string
+}
+export interface CiCommit {
+    commitSha: string
+    message: string
+    webUrl: string
+    author: CiGitUser
+    committer: CiGitUser
+}
+// One run of a workflow.
+export interface CiBuildRun {
+    number: number
+    executionProgress: CiExecutionProgress
+    // Null until the run is complete.
+    completionStatus: CiCompletionStatus | null
+    startReason: 'GIT_REF_CHANGE' | 'MANUAL' | 'MANUAL_REBUILD' | 'PULL_REQUEST_OPEN' | 'PULL_REQUEST_UPDATE' | 'SCHEDULE'
+    cancelReason: 'AUTOMATICALLY_BY_NEWER_BUILD' | 'MANUALLY_BY_USER' | null
+    sourceCommit: CiCommit
+    isPullRequestBuild: boolean
+    issueCounts: CiIssueCounts
+    createdDate: string
+    startedDate: string | null
+    finishedDate: string | null
+}
+// One action of a run, which succeeds or fails on its own.
+export interface CiBuildAction {
+    name: string
+    actionType: 'BUILD' | 'ANALYZE' | 'TEST' | 'ARCHIVE'
+    executionProgress: CiExecutionProgress
+    completionStatus: CiCompletionStatus | null
+    isRequiredToPass: boolean
+    issueCounts: CiIssueCounts
+    startedDate: string | null
+    finishedDate: string | null
+}
+// A branch or tag of the repository Xcode Cloud builds from.
+export interface ScmGitReference {
+    name: string
+    canonicalName: string
+    isDeleted: boolean
+    kind: 'BRANCH' | 'TAG'
+}
+
+// The kinds of localization, each named by its resource type, with the
+// attributes it carries. An App Store page is localized at two levels: the
+// app's information (name, subtitle, privacy policy) and a version's
+// (description, keywords, What's New). A build's What to Test is localized as
+// well. All three are one kind of resource: listed under their parent, created
+// related to it, patched and deleted by their own id.
 export interface Localizations {
     appInfoLocalizations: AppInfoLocalization
     appStoreVersionLocalizations: AppStoreVersionLocalization
+    betaBuildLocalizations: BetaBuildLocalization
 }
-export type LocalizationLevel = keyof Localizations
+export type LocalizationKind = keyof Localizations
 
 // --- What the readings answer --------------------------------------------------
 

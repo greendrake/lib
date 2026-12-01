@@ -106,24 +106,29 @@ describe('dispatch', () => {
         expect(faults).toEqual([['fault', new Error('a bug')]])
     })
 
-    test('a fault goes to console.error unless the application says where', async () => {
-        const logged: unknown[] = []
+    test('a fault goes to console.error unless the application says where, named by its method or as the handshake’s', async () => {
+        const logged: unknown[][] = []
         const original = console.error
         console.error = (...args: unknown[]) => logged.push(args)
+        const handshake = new Error('the session store is down')
         try {
             expect(await dispatcher.dispatch({ method: 'fault' }, context())).toMatchObject({ error: 'INTERNAL_ERROR' })
+            expect(dispatcher.fault(null, handshake, AbortSignal.any([]))).toMatchObject({ error: 'INTERNAL_ERROR' })
         } finally {
             console.error = original
         }
-        expect(logged).toHaveLength(1)
+        expect(logged).toEqual([
+            ['[rpc-server] fault:', new Error('a bug')],
+            ['[rpc-server] WebSocket handshake:', handshake]
+        ])
     })
 
-    test('a fault on a request whose caller has gone is not reported', async () => {
+    test('a fault on a request its caller aborted is not reported', async () => {
         const faults: unknown[] = []
         const reporting = createDispatcher(methods, { auth: RESOLVER, onFault: (_method, error) => faults.push(error) })
-        const gone = new AbortController()
-        gone.abort()
-        expect(await reporting.dispatch({ method: 'fault' }, { ...context(), signal: gone.signal })).toMatchObject({ error: 'INTERNAL_ERROR' })
+        const aborted = new AbortController()
+        aborted.abort()
+        expect(await reporting.dispatch({ method: 'fault' }, { ...context(), signal: aborted.signal })).toMatchObject({ error: 'INTERNAL_ERROR' })
         expect(faults).toBeEmpty()
     })
 

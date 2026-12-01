@@ -63,7 +63,7 @@ if (props.autofocus && hasFinePointer()) {
         @include monospace;
     }
     > div {
-        background-color: green;
+        background-color: var(--password-toggle-color, green);
         mask-size: 70%;
         opacity: 0.8;
         align-self: stretch;

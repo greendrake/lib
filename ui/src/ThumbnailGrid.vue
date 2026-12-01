@@ -74,9 +74,8 @@ export interface ThumbnailGridLoaderParams {
 export type ThumbnailGridLoader = (params: ThumbnailGridLoaderParams, loading: Ref<boolean>) => Promise<{ data: ThumbnailGridItem[]; total: number }>
 </script>
 <script setup lang="ts">
-// Paged, multi-select thumbnail grid. Backed by the same loader contract as
-// the data table ((params, loading) => { data, total }) so a host can feed
-// both views from one closure. Selection is a v-model array of id values: a
+// Paged, multi-select thumbnail grid. The loader takes `(params, loading)` and
+// resolves to `{ data, total }`. Selection is a v-model array of id values: a
 // click picks a tile as a file manager's does (useSelection: alone, Ctrl/Cmd
 // toggling it, Shift the range from the last tile picked), a band dragged over
 // the tiles selects those it touches, a click on the background clears it; it
@@ -85,12 +84,17 @@ export type ThumbnailGridLoader = (params: ThumbnailGridLoaderParams, loading: R
 // menu of the selection the tile is in. With `draggable`, a tile drags the
 // selection it is in, the host filling the drag in, and a band starts on the
 // background alone. A page is as many tiles as the view holds; a resize that
-// changes that reloads. The pager goes to the first, previous, next or last
+// changes that reloads, and a view not rendered (hidden, or kept aside by
+// KeepAlive) keeps its page, or, mounted so, loads its first once rendered.
+// The pager goes to the first, previous, next or last
 // page, to the page its slider is released at, or to the one typed into its
 // field. Reloads whenever `filters` changes (host puts its filter signature
-// there).
-import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
+// there). As an ItemStepper, it places its items among all there are, and
+// brings one into sight by turning to its page.
+import { computed, ref, watch } from 'vue'
+import { itemStepper } from './ItemStepper'
 import SelectionBand from './SelectionBand.vue'
+import useRenderedResize from './useRenderedResize'
 import useSelection from './useSelection'
 import useSelectionBand from './useSelectionBand'
 
@@ -127,7 +131,8 @@ const emit = defineEmits<{
 const items = ref<ThumbnailGridItem[]>([])
 const total = ref(0)
 const offset = ref(0)
-// The tiles a page holds: as many as the view does, measured once mounted.
+// The tiles a page holds: as many as the view does, measured once it is
+// rendered. Until then there is no page, and nothing loads.
 const pageSize = ref(0)
 const loading = ref(false)
 
@@ -152,6 +157,7 @@ const selected = selection.selected
 // A slower answer to an earlier load is dropped.
 let latest = 0
 async function load() {
+    if (pageSize.value === 0) return
     const current = ++latest
     const res = await props.loader(
         {
@@ -171,13 +177,31 @@ async function load() {
     }
 }
 
+// Shows the page at the offset, resolving once its items are in: every page
+// moved to, or resized, loads through here, once.
+function turnTo(to: number): Promise<void> {
+    offset.value = to
+    return load()
+}
+
 // Reloads the page shown, or the last page there is once it is past the items
 // left.
 async function reload() {
     await load()
     const last = Math.max(0, Math.ceil(total.value / pageSize.value) - 1) * pageSize.value
-    if (offset.value > last) offset.value = last
+    if (offset.value > last) await turnTo(last)
 }
+
+// The items' places among all there are; one is brought into sight on its
+// page.
+const stepper = itemStepper<ThumbnailGridItem>({
+    held: () => items.value,
+    start: () => offset.value,
+    total: () => total.value,
+    keyOf: idOf,
+    load: place => turnTo(Math.floor(place / pageSize.value) * pageSize.value),
+    show: item => selection.replace(idOf(item))
+})
 
 // Takes items out of the page, and out of the selection.
 function removeItems(ids: (string | number)[]) {
@@ -188,14 +212,10 @@ function removeItems(ids: (string | number)[]) {
     for (const id of gone) selected.delete(id)
 }
 
-// A page moved to, or resized, loads once; new filters load the first page.
-watch([offset, pageSize], load)
+// New filters load the first page.
 watch(
     () => props.filters,
-    () => {
-        if (offset.value === 0) load()
-        else offset.value = 0
-    },
+    () => turnTo(0),
     { deep: true }
 )
 
@@ -216,19 +236,16 @@ function fittingPageSize(): number {
     return columns.length * Math.max(1, Math.floor((height + gap) / (tile + gap)))
 }
 
-// A resize changing what the view holds moves to the page holding the first
-// tile shown, at the new size.
-const resized = new ResizeObserver(() => {
+// The view's first rendered size gives the first page; a resize changing what
+// the view holds moves to the page holding the first tile shown, at the new
+// size. A view not rendered holds no tiles to fit: its page stays, or, mounted
+// so, waits.
+useRenderedResize(tilesRef, () => {
     const size = fittingPageSize()
     if (size === pageSize.value) return
-    offset.value = Math.floor(offset.value / size) * size
     pageSize.value = size
+    void turnTo(Math.floor(offset.value / size) * size)
 })
-onMounted(() => {
-    pageSize.value = fittingPageSize()
-    resized.observe(tilesRef.value!)
-})
-onUnmounted(() => resized.disconnect())
 // The tiles' elements, each by its tile's id: rendered in the tiles' order.
 const { band, start } = useSelectionBand<string | number>(tilesRef, () => Array.from(tilesRef.value!.querySelectorAll(':scope > .ThumbnailGrid__tile'), (el, i): [string | number, Element] => [tiles.value[i].id, el]))
 
@@ -275,7 +292,7 @@ const pages = computed(() => (total.value ? Math.ceil(total.value / pageSize.val
 const page = computed(() => (total.value ? offset.value / pageSize.value + 1 : 1))
 
 function go(to: number) {
-    offset.value = (to - 1) * pageSize.value
+    if (to !== page.value) void turnTo((to - 1) * pageSize.value)
 }
 
 // The page the pager points at, as its field shows it: the page shown, but for
@@ -298,7 +315,11 @@ function goPointed() {
     pointed.value = String(page.value)
 }
 
-defineExpose({ reload, removeItems })
+defineExpose({
+    reload,
+    removeItems,
+    ...stepper
+})
 </script>
 <template>
     <div class="ThumbnailGrid" :class="{ spinner: loading }">

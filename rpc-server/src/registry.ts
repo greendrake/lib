@@ -7,8 +7,8 @@ export interface ConnectionData<P = never> {
     // Who the socket is bound as: the query-parameter credential it opened
     // with, or whatever an in-band auth frame has since made it.
     principal: P | null
-    // Aborted when the socket closes, so every handler still running on it
-    // learns its caller is gone.
+    // Aborted when the socket closes: the calls still running on it answer no
+    // one, and a token it is still resolving is abandoned.
     controller: AbortController
     clientIp: string
     // Serialises the frames that change who the connection is against the

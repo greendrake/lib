@@ -11,9 +11,9 @@ import { randomString } from '@greendrake/util'
 // group navigation, form participation) with pill presentation. Each input is
 // stretched invisibly across its whole segment, so the accessible target IS
 // the segment — no sub-24px radio dots (WCAG 2.5.8).
-// `ariaLabel` names the group for assistive tech (the bare Available/Wanted
-// segments give no context out of the visual layout); when set the container
-// becomes an explicit radiogroup.
+// `ariaLabel` names the group for assistive tech (the segment labels alone give
+// no context outside the visual layout); when set the container becomes an
+// explicit radiogroup.
 defineProps<{ options: SegmentedOption[]; ariaLabel?: string }>()
 const model = defineModel<string>({ required: true })
 const group = randomString()
@@ -72,9 +72,9 @@ const group = randomString()
             background: var(--accent-color);
             color: var(--accent-contrast);
         }
-        // Two-tone inset ring keeps the app's green focus duty without going
-        // invisible on the green active fill: the outer accent ring reads on
-        // neutral segments, the inner contrast ring reads on the accent fill.
+        // A two-tone inset ring stays visible on both fills: the outer accent
+        // ring reads on plain segments, the inner contrast ring on the accent
+        // fill.
         &:has(input:focus-visible) {
             box-shadow:
                 inset 0 0 0 2px var(--accent-color, currentColor),

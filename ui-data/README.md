@@ -31,9 +31,9 @@ Around these are the small parts of a detail pane: a loader, formatters for date
 
 ## Setup
 
-`vue` is the peer dependency. `@greendrake/ui`, `@greendrake/scss-kit` and `@greendrake/util` come in as dependencies.
+`vue` is a peer dependency. `@playwright/test` is an optional one, needed only by the `./e2e` entry. `@greendrake/ui`, `@greendrake/scss-kit` and `@greendrake/util` come in as dependencies.
 
-There is no build step and no `.d.ts`: `exports` points at `src/main.ts`, and the consuming app's Vite and `vue-tsc` compile the SFCs. The SFCs and their generics (`InfiniteScrollTable<T>`, `CrudPanel<T>`) are written against the `vueCompilerOptions` of `@greendrake/dev-config/tsconfig/vue.json`. A consumer's tsconfig extends it:
+There is no build step and no `.d.ts`: `exports` points at `src/main.ts`, and the consuming app's Vite and `vue-tsc` compile the SFCs. Their styles are SCSS, so the app's build needs a Sass compiler, such as the `sass` package. The SFCs and their generics (`InfiniteScrollTable<T>`, `CrudPanel<T>`) are written against the `vueCompilerOptions` of `@greendrake/dev-config/tsconfig/vue.json`. A consumer installs `@greendrake/dev-config` as a dev dependency, and its tsconfig extends that file:
 
 ```json
 {
@@ -46,9 +46,9 @@ Like `@greendrake/ui`, the package is for the browser only: it is not written fo
 
 ## Styling contract
 
-The contract is that of `@greendrake/ui`. The app defines the custom properties which that package's README lists as read with no fallback; this package reads a subset of them. The table and the panel also read `--cell-padding`, `--list-row-padding`, `--row-border-bottom`, `--row-select-color` and `--row-select-color-hover`, each with a fallback.
+The contract is that of `@greendrake/ui`. The app defines the custom properties which that package's README lists as read with no fallback; this package reads a subset of them. The table and the panel also read `--cell-padding`, `--list-row-padding`, `--row-border-bottom`, `--row-select-color` and `--row-select-color-hover`, each with a fallback. `DetailPane` and `NoteActions` also read `--error-color`, with no fallback. `InfiniteScrollTable` shows its loading by toggling a `spinner` class, and so does `CrudPanel`'s Delete button while it deletes. The app styles `spinner` globally.
 
-Layout: `InfiniteScrollTable` measures its own container to decide how many rows to render, so its height must come from the layout above it, not from its content. Place it in a flex column whose items have `min-height: 0`, or pass `visibleHeight`. A height driven by content makes the measurement loop until every row is rendered.
+Layout: `InfiniteScrollTable` measures its own container to decide how many rows to render, so its height must come from the layout above it, not from its content. Place it in a flex column whose items have `min-height: 0`, or pass `visibleHeight`. A height driven by content makes the measurement loop until every row is rendered. A table that is not rendered keeps the height it measured last, and with it its rows and its scroll. That covers a table hidden under `display: none` and one that `KeepAlive` keeps aside while another tab shows.
 
 ## InfiniteScrollTable
 
@@ -142,14 +142,14 @@ Selection: mouse click selects, Shift extends a range, Ctrl/Cmd toggles; a right
 - `rowdragstart(records: T[], event: DragEvent)` — with `rowDraggable`, a row's drag begun, for the consumer to fill in the drag's `dataTransfer`. `records` are what the drag carries, as for `rowcontextmenu`.
 - `rowdrop` — the `onRowdrop` prop above; `DropTarget` is `{ record, position: 'before' | 'after' }`, the hovered row carrying a `drop-before` / `drop-after` class meanwhile.
 
-Slot `empty` replaces the `messages.nothingFound` row.
+Slot `empty` replaces the row that shows `@greendrake/ui`'s `messages.nothingFound`.
 
 ### Exposed
 
 Type a template ref as `ref<InfiniteScrollTableExposed<Row>>()`; a generic SFC instance has no nameable `InstanceType`.
 
 ```ts
-interface InfiniteScrollTableExposed<T> {
+interface InfiniteScrollTableExposed<T> extends ItemStepper<T> {
     refresh: (background?: boolean) => Promise<void> // re-fetch around the current position; the promise settles with the load
     patchRow: (keyValue: string | number, data: Partial<T>) => boolean
     addRow: (data: T, position?: RowPosition) => void // 'start' (default) | 'end' | { after: key } | { before: key }
@@ -164,6 +164,8 @@ interface InfiniteScrollTableExposed<T> {
 
 To show a change to a single record, change its row with `patchRow`, `addRow` or `removeRows`; `refresh()` after one is a wasted round trip.
 
+The table is also an `ItemStepper` from `@greendrake/ui`, so a detail view can step through its rows one at a time. A row's place is its position among all the rows the table lists, not only those in the buffer. Places follow the order the table shows. When the whole dataset is in memory, that is the order after the in-memory search and sort. `placeOf(key)` gives the place of a row the buffer holds, or `null`. `bring(place)` loads the buffer around that place if the buffer does not hold it. It then scrolls the row into view. In a `selectable` table, it also selects that row alone.
+
 ### Example
 
 ```vue
@@ -173,7 +175,7 @@ import { InfiniteScrollTable, useSortState, fmtDate, type LoaderFunction, type I
 
 type User = { id: string; email: string; created_at: string }
 
-const sort = useSortState('created_at')
+const sort = useSortState({ by: 'created_at', dir: 'desc' })
 const columns = computed(() => [sort.column<User>('email', 'Email'), sort.column<User>('created_at', 'Created', { formatter: fmtDate })])
 const search = ref('')
 
@@ -202,25 +204,27 @@ A `SplitPane` from `@greendrake/ui`: the resizable master pane on the left, tabb
 
 Master/detail CRUD screen: a bar of controls (search field where the loader searches, optional Create button, refresh, a display of the visible range, optional Delete button) over an `InfiniteScrollTable` in the master pane, and detail tabs opened by double-clicking a row. A panel without a `detail` slot is table-only: rows can be selected (for deletion) and never open a pane.
 
-| Prop                                            | Type                                                                                                                                                                            | Default           |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| `columns`                                       | `ColumnDefinition<T>[]`                                                                                                                                                         | required          |
-| `loader`                                        | `LoaderFunction<T>`                                                                                                                                                             | required          |
-| `rowKey`                                        | `RowKey<T>`                                                                                                                                                                     | `'id'`            |
-| `rowHeight`                                     | px                                                                                                                                                                              | 28                |
-| `filters`                                       | `Filters`, forwarded to the table, which takes its `text` from the search box                                                                                                   | `{}`              |
-| `sort`                                          | `Sort`, forwarded to the table                                                                                                                                                  | —                 |
-| `initialWidth`, `minWidth`, `fullWidthUntilTab` | forwarded to `MasterDetail`                                                                                                                                                     | 200, 120, `true`  |
-| `showRange`                                     | show the visible range as `start-end/total`                                                                                                                                     | `true`            |
-| `searchable`                                    | the loader searches; `false` shows no search field, for a list whose API takes no search text                                                                                   | `true`            |
-| `localSearchFields`                             | `string[] \| false`, forwarded to the table                                                                                                                                     | —                 |
-| `rowLabel`                                      | `(record: T) => string`, a row's detail tab label; `null` labels it with the tab's id                                                                                           | `null`            |
-| `rowTab`                                        | `(record: T) => string`, the id of the detail tab a row opens, for rows that open the tab of something they refer to; `null` opens the row's own tab, whose id is the row's key | `null`            |
-| `creatable`                                     | Create button, opens a `new:<n>` tab                                                                                                                                            | `false`           |
-| `newTabLabel`                                   | label of that tab                                                                                                                                                               | `messages.newTab` |
-| `onDelete`                                      | `(keys: Key[]) => Promise<unknown>`; enables the Delete button for the selection                                                                                                | `null`            |
-| `deleteConfirmMessage`                          | `string \| ((keys: Key[]) => Promise<string>)`; when set, deletion asks first in a `Modal` with this text, or the text the function composes for the selected keys              | `null`            |
-| `keyExists`                                     | `(key: Key) => boolean`, backs the `isDupe` slot prop                                                                                                                           | `null`            |
+| Prop                                            | Type                                                                                                                                                                            | Default                              |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| `columns`                                       | `ColumnDefinition<T>[]`                                                                                                                                                         | required                             |
+| `loader`                                        | `LoaderFunction<T>`                                                                                                                                                             | required                             |
+| `rowKey`                                        | `RowKey<T>`                                                                                                                                                                     | `'id'`                               |
+| `rowHeight`                                     | px                                                                                                                                                                              | 28                                   |
+| `filters`                                       | `Filters`, forwarded to the table, which takes its `text` from the search box                                                                                                   | `{}`                                 |
+| `sort`                                          | `Sort`, forwarded to the table                                                                                                                                                  | —                                    |
+| `initialWidth`, `minWidth`, `fullWidthUntilTab` | forwarded to `MasterDetail`                                                                                                                                                     | 200, 120, `true`                     |
+| `showRange`                                     | show the visible range as `start-end/total`                                                                                                                                     | `true`                               |
+| `searchable`                                    | the loader searches; `false` shows no search field, for a list whose API takes no search text                                                                                   | `true`                               |
+| `localSearchFields`                             | `string[] \| false`, forwarded to the table                                                                                                                                     | —                                    |
+| `rowLabel`                                      | `(record: T) => string`, a row's detail tab label; `null` labels it with the tab's id                                                                                           | `null`                               |
+| `rowTab`                                        | `(record: T) => string`, the id of the detail tab a row opens, for rows that open the tab of something they refer to; `null` opens the row's own tab, whose id is the row's key | `null`                               |
+| `creatable`                                     | Create button, opens a `new:<n>` tab                                                                                                                                            | `false`                              |
+| `newTabLabel`                                   | label of that tab                                                                                                                                                               | `@greendrake/ui`'s `messages.newTab` |
+| `onDelete`                                      | `(keys: Key[]) => Promise<unknown>`; enables the Delete button for the selection                                                                                                | `null`                               |
+| `deleteConfirmMessage`                          | `string \| ((keys: Key[]) => Promise<string>)`; when set, deletion asks first in a `Modal` with this text, or the text the function composes for the selected keys              | `null`                               |
+| `keyExists`                                     | `(key: Key) => boolean`, backs the `isDupe` slot prop                                                                                                                           | `null`                               |
+
+The panel's own words come from `@greendrake/ui`'s `messages`, set with `configureUiMessages`.
 
 The search field takes its debounce from `localFilterDebounce`: short when the change is resolved in memory, longer when it triggers a fetch. A panel with a single column hides the table header.
 
@@ -240,16 +244,16 @@ import HostEditor from './HostEditor.vue'
 
 type Host = { name: string; address: string; enabled: boolean }
 
-const sort = useSortState('name', 'asc')
+const sort = useSortState({ by: 'name', dir: 'asc' })
 const columns = computed(() => [sort.column<Host>('name', 'Name')])
 // listHosts / deleteHosts are the app's own calls; listHosts resolves to { data, total }
 const loader = (params: LoaderParams) => listHosts(params)
 const crud = ref<CrudPanelExposed<Host>>()
 </script>
 <template>
-    <CrudPanel ref="crud" :columns="columns" :loader="loader" :sort="sort.sort.value" row-key="name" creatable :on-delete="keys => deleteHosts(keys)" delete-confirm-message="Delete the selected hosts?">
-        <template #detail="{ tab, isNew, record, isDupe }">
-            <HostEditor :record="record" :is-new="isNew" :is-dupe="isDupe" @saved="(key, host) => crud?.applySaved(key, host, tab.id)" />
+    <CrudPanel ref="crud" :columns="columns" :loader="loader" :sort="sort.sort.value" row-key="name" :on-delete="keys => deleteHosts(keys)" delete-confirm-message="Delete the selected hosts?">
+        <template #detail="{ record }">
+            <HostEditor v-if="record" :record="record" @saved="(key, host) => crud?.applySaved(key, host)" />
         </template>
     </CrudPanel>
 </template>
@@ -320,20 +324,21 @@ const save = async (): Promise<void> => {
 
 ### useSortState
 
-`useSortState(initialBy: string, initialDir: SortDir = 'desc', defaultDir: SortDir | ((field: string) => SortDir) = 'asc'): SortState`
+`useSortState(initial: Sort | Ref<Sort>, defaultDir: SortDir | ((field: string) => SortDir) = 'asc'): SortState`
 
 ```ts
 interface SortState {
-    sortBy: Ref<string>
-    sortDir: Ref<SortDir> // 'asc' | 'desc'
+    sort: Ref<Sort> // { by, dir }: what a table's or panel's `sort` takes
     toggleSort: (field: string) => void // same field flips; a new field takes over with defaultDir
     sortIcon: (field: string) => string | undefined // '▲' / '▼' for the active field
-    sort: ComputedRef<Sort> // what a table's or panel's `sort` takes
     column: <T>(field: string, label: string, options?: ColumnOptions<T>) => ColumnDefinition<T>
+    columns: <T>(columns: ColumnDefinition<T>[], sortable: (field: string) => boolean) => ColumnDefinition<T>[]
 }
 ```
 
-`column` builds a `ColumnDefinition` whose header click toggles the sort and whose icon reflects it. `ColumnOptions<T>` is `ColumnDefinition<T>` minus `field`/`label`/`sortable`/`sortIcon`/`onHeaderClick`, plus `sortKey?: string | false` — the field sent to the backend when it differs from `field`, or `false` for an unsortable column. Build the columns array inside a `computed` so that the icons follow the sort state.
+Given a `Sort`, `useSortState` keeps the order in a ref of its own, starting from a copy of that value. Given a ref, it reads and writes the order through that ref. To keep the order somewhere else, such as one order per list in a map, pass a writable `computed`.
+
+`column` builds a `ColumnDefinition` whose header click toggles the sort and whose icon reflects it. `ColumnOptions<T>` is `ColumnDefinition<T>` minus `field`/`label`/`sortable`/`sortIcon`/`onHeaderClick`, plus `sortKey?: string | false` — the field sent to the backend when it differs from `field`, or `false` for an unsortable column. `columns` wires a whole list of column definitions the same way: each column that `sortable` accepts sorts by its own field, and the rest are unsortable. Build the columns array inside a `computed` so that the icons follow the sort state.
 
 ### localFilterDebounce
 
@@ -364,7 +369,7 @@ interface SortState {
 
 ### Money
 
-Amounts in the form a payment API sends them: an integer count of a currency's minor units, beside its `Denomination`. A `Denomination` is `{ currency, scale }`: the ISO 4217 code, and the number of decimals of its minor unit. The scale is the one the server uses, never `Intl`'s: `Intl` takes its scales from CLDR, and for some currencies they differ from the server's. Amounts are read and written through decimal strings, never a float. A payment as the API sends it carries `currency` and `scale`, so it serves as its own `Denomination`. These functions come from `@greendrake/ui-data/money`, which imports no component. Each denomination's formatter is made once.
+Many payment APIs send an amount as an integer count of the currency's minor units, such as cents. A `Denomination` is `{ currency, scale }`: the ISO 4217 code, and the number of decimals of the minor unit. Take the scale from your server, not from `Intl`. `Intl` takes its scales from CLDR, and for some currencies CLDR's scale differs from the server's. Amounts are read and written through decimal strings, never through a float. Any object with `currency` and `scale` fields is a `Denomination`, so a payment record that carries both can be passed as it is. These functions come from `@greendrake/ui-data/money`, which imports no component. Each denomination's formatter is made once.
 
 - `fmtMoney(minor: number, of: Denomination): string` — the amount with the currency's symbol and the scale's decimals, in the browser's locale. It throws when `minor` is not a non-negative safe integer.
 - `toMinor(amount: string, scale: number): number | null` — a decimal amount as minor units. The amount is what a `CurrencyInput`'s model holds, and the scale is that input's `precision`. The result is null for a string that is not an amount at the scale: it is not a decimal, its fraction needs more decimals than the scale has, or its count of minor units is beyond a safe integer. The form has to reject such a value.
@@ -392,8 +397,8 @@ Label/value grid for detail panes. Prop `items: (DescriptionItem | false | null 
 
 ### RecordDetails
 
-A record shown through table columns, as a label/value grid laid out as `DescriptionList`'s. Props: `columns: ColumnDefinition<T>[]` and `record: T`. Each column shows its `label` beside what an `InfiniteScrollTable` cell of it would show of the record: its `component`, bound to `componentProps(record)`, else its value (`valueAt`) through its `formatter` where it has one. A column whose value the record leaves unset (`null`, `undefined` or `''`) is left out. Each value's `<dd>` carries its column's `field` as `data-field`.
+A record shown through table columns, as a label/value grid laid out as `DescriptionList`'s. Props: `columns: ColumnDefinition<T>[]` and `record: T`. Each column shows its `label` beside what an `InfiniteScrollTable` cell of it would show of the record: its `component`, bound to `componentProps(record)`, else the value at its `field` through its `formatter` where it has one. A column whose value the record leaves unset (`null`, `undefined` or `''`) is left out. Each value's `<dd>` carries its column's `field` as `data-field`.
 
 ## E2E helpers
 
-`@greendrake/ui-data/e2e` finds a table's rows for an app's Playwright suite. `cells(page, text)` is the cells showing `text`. `openRow(page, text)` opens the first row showing `text` in its detail tab. It does so by a double click, which is how the table opens a row.
+`@greendrake/ui-data/e2e` finds a table's rows for an app's Playwright suite. `cells(root, text)` is the cells showing `text` (a string or a RegExp) in the tables within `root`, a `Page` or a `Locator`. `openRow(root, text)` opens the first row showing `text` in its detail tab, by a double click.

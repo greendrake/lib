@@ -22,7 +22,8 @@ import { reactive, computed, ref, type Ref, type ComputedRef } from 'vue'
  *      record, tab.id)` to update the row in place — no list re-fetch.
  *
  * Field shapes supported: strings, numbers, booleans, arrays, plain objects.
- * Equality is by canonical JSON — sufficient for typical CRUD payloads.
+ * Equality is by `JSON.stringify`: the same keys in a different order count as
+ * different.
  *
  * What this composable does NOT do:
  *   - HTTP. The caller supplies `save(patch)`.

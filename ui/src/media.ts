@@ -1,4 +1,14 @@
-import type { GalleryItem } from './Gallery.vue'
+/** An image or a video, as Lightbox and Gallery show it. */
+export interface GalleryItem {
+    url: string
+    alt?: string
+    // Optional note rendered beneath the image (e.g. a shareable link under a
+    // QR code). Travels with the item, so it follows navigation in a multi-image
+    // gallery.
+    caption?: string
+    /** A video, played with controls; an image otherwise. */
+    video?: boolean
+}
 
 /** A file shown as media: where it is, and its MIME type — null where unknown, as of a bare image URL. */
 export interface MediaFile {

@@ -57,9 +57,9 @@
 //
 // The negative block margin lets that 24px box grow into the control's own
 // padding instead of stretching the control: a populated control must stay the
-// same height as an empty one beside it (--input-height, one text line plus
-// padding). The box still sits entirely within the control's border, so
-// nothing overflows visually.
+// same height as an empty one beside it (one text line plus padding). The box
+// still sits entirely within the control's border, so nothing overflows
+// visually.
 @mixin control-clear {
     flex-shrink: 0;
     display: inline-flex;
@@ -97,6 +97,26 @@
         margin: 0 2px 3px;
         transform: rotate(45deg);
     }
+}
+
+// A surface that lets what passes beneath it show through, blurred: content
+// scrolling under a bar stays in view without competing with what the bar
+// holds. Every frosted surface is the same surface, so the app sets them all
+// at once: --frosted-opacity is how much the --form-background tint covers
+// what lies beneath (the more of it, the more legible the surface's own
+// content), --frosted-blur how far that is blurred, --frosted-saturate how
+// much its colour is lifted.
+@mixin frosted {
+    background-color: color-mix(in srgb, var(--form-background) var(--frosted-opacity, 70%), transparent);
+    backdrop-filter: blur(var(--frosted-blur, 16px)) saturate(var(--frosted-saturate, 180%));
+}
+
+// frosted, and lifted off the page by a hairline edge and a soft shadow: a bar
+// or card floating over the content rather than set into it.
+@mixin floating-panel {
+    @include frosted;
+    border: 1px solid color-mix(in srgb, var(--font-color) 12%, transparent);
+    box-shadow: 0 2px 16px rgba(0, 0, 0, 0.2);
 }
 
 // Requires global `spinner` keyframes and the --spinner-color/--spinner-side-color

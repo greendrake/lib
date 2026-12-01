@@ -1,8 +1,8 @@
 import type { Server } from 'bun'
 import { identityCodec } from '@greendrake/rpc'
 import { bearerToken } from './auth'
-import { failure, type Dispatcher } from './dispatcher'
-import type { Codec, IncomingRequest, RpcResponse } from './types'
+import { failure, readFrame, type Dispatcher } from './dispatcher'
+import type { Codec, RpcResponse } from './types'
 
 export interface HttpHandlerOptions {
     // Applied to the request body and the response body. Identity by default;
@@ -31,25 +31,33 @@ export const httpHandler = <P>(dispatcher: Dispatcher<P>, options: HttpHandlerOp
         if (request.method !== 'POST') {
             return new Response(null, { status: 405 })
         }
-        const token = credential(request)
-        // A token nobody recognises leaves the caller anonymous rather than
-        // refused: what that costs them is decided per method, by the rule the
-        // method declares.
-        const principal = token && dispatcher.auth ? await dispatcher.auth.resolveToken(token, request.signal) : null
-
-        let parsed: IncomingRequest
-        try {
-            parsed = JSON.parse(codec.decode(await request.text())) as IncomingRequest
-        } catch {
+        // A body that breaks off, its client gone part way, holds no envelope
+        // either.
+        const frame = await request.text().then(
+            raw => readFrame(codec, raw),
+            () => null
+        )
+        // A body asks for something: an abort alone is a socket's frame.
+        if (frame === null || frame.method === undefined) {
             return respond(failure('INVALID_JSON'))
+        }
+        // The signal of the call, and of resolving its credential: never
+        // aborted. One request carries one call, so there is no abort frame to
+        // name it, and a client disconnecting does not abort it — the call runs
+        // to the end, as one on a closing socket does (see websocketHandler).
+        // One per request, so what listens on it goes with the call.
+        const { signal } = new AbortController()
+        const caller = await dispatcher.identify(credential(request), signal, frame.method)
+        if ('fault' in caller) {
+            return respond(caller.fault)
         }
         // No `type` on an HTTP response: the field exists to tell a WebSocket
         // frame's kind apart, and here there is only one kind.
         return respond(
-            await dispatcher.dispatch(parsed, {
-                principal,
+            await dispatcher.dispatch(frame, {
+                principal: caller.principal,
                 clientIp: dispatcher.clientIp(request, peerAddress(request, server)),
-                signal: request.signal,
+                signal,
                 // One request, one response, and no connection left to push to.
                 topics: null
             })

@@ -2,10 +2,10 @@
 // follows its locale, and `dir` on <html> is what makes a layout's logical
 // properties resolve the other way round.
 //
-// Here rather than in the app that renders: the direction is decided twice per
-// load — once by the inline bootstrap snippet a build generates, before any
-// bundle parses, and again when the catalogue activates — and the two must not
-// be able to disagree.
+// Exported, rather than kept in the code that renders, so that every place that
+// sets a page's direction reads the same list. A page may set it more than once
+// while it loads: from an inline script before its code runs, and again once
+// its translations load.
 export const RTL_LANGUAGES: readonly string[] = ['ar', 'fa', 'he', 'ur', 'ps', 'sd', 'ug', 'yi']
 
 export const isRTLLocale = (tag: string): boolean => RTL_LANGUAGES.includes(tag.replace(/-.*/, ''))

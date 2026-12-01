@@ -347,7 +347,7 @@ describe('WsTransport connection readiness', () => {
         const transport = new WsTransport<Record<never, never>, Record<never, never>>({
             // A bind the server never answers: the socket is open, but a call
             // resumed on that bare open would race a frame still unprocessed —
-            // and lose, coming back UNAUTHENTICATED.
+            // and lose, coming back AUTH_REQUIRED.
             pipe,
             auth: { authenticate: send => send({ method: 'hang' }), deauthenticate: send => send({ method: 'auth.logout' }) }
         })
@@ -435,6 +435,82 @@ describe('WsTransport connection readiness', () => {
         // to tell a momentary drop from a sustained outage.
         expect(reports.length).toBeGreaterThan(1)
         expect(reports.some(up => up)).toBe(false)
+        pipe.dispose()
+    })
+})
+
+describe('WsTransport refusal', () => {
+    // Whether a promise has settled, read after the event loop has had its
+    // chance to settle it.
+    const watch = (promise: Promise<unknown>): (() => boolean) => {
+        let settled = false
+        promise.then(
+            () => (settled = true),
+            () => (settled = true)
+        )
+        return () => settled
+    }
+
+    // A transport refused by the server — bound to `token` from the start
+    // where one is given — with what it reported on the way.
+    const refusedTransport = async (token?: string) => {
+        const opened = server.opened()
+        const pipe = new WebSocketPipe({ url: `${wsUrl}?refuse=TOO_OLD`, reconnectDelayMs: () => 10 })
+        const transport = new WsTransport<Record<never, never>, Record<never, never>>({ pipe, auth: tokenAuth })
+        const client = new RpcClient<Methods>(transport)
+        const reports: boolean[] = []
+        transport.onConnectionChange(up => reports.push(up))
+        const refusal = new Promise<string>(resolve => transport.onRefused(resolve))
+        const binding = watch(token ? transport.authenticate(token) : Promise.resolve())
+        // Sent before the socket exists: it goes out on open, ahead of the
+        // close, and so is on the wire when the refusal arrives.
+        const before = watch(client.call('add', 1, 2))
+        const code = await refusal
+        return {
+            pipe,
+            transport,
+            client,
+            reports,
+            code,
+            binding,
+            before,
+            opened: () => server.opened() - opened
+        }
+    }
+
+    test('an anonymous transport reports the refusal and is disconnected for good', async () => {
+        const { pipe, transport, client, reports, code, before, opened } = await refusedTransport()
+        expect(code).toBe('TOO_OLD')
+
+        const after = watch(client.call('add', 3, 4))
+        const connecting = watch(transport.connect())
+        // Past several reconnect delays: none is attempted.
+        await new Promise(resolve => setTimeout(resolve, 80))
+
+        // An anonymous socket reports itself connected on open; the refusal
+        // closing it right after is reported too, and is the last word.
+        expect(reports.at(-1)).toBe(false)
+        expect(transport.connected).toBe(false)
+        expect(opened()).toBe(1)
+        expect(before()).toBe(false)
+        expect(after()).toBe(false)
+        expect(connecting()).toBe(false)
+        pipe.reconnectNow()
+        pipe.drop()
+        await nextTick()
+        expect(opened()).toBe(1)
+        pipe.dispose()
+    })
+
+    test('an authenticating transport parks its bind and never reports connected', async () => {
+        const { pipe, transport, reports, binding, before, opened } = await refusedTransport('tok-1')
+        await new Promise(resolve => setTimeout(resolve, 80))
+
+        expect(reports).toEqual([false])
+        expect(transport.connected).toBe(false)
+        expect(opened()).toBe(1)
+        expect(before()).toBe(false)
+        expect(binding()).toBe(false)
         pipe.dispose()
     })
 })

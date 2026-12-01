@@ -6,7 +6,7 @@ The small helpers that TypeScript code keeps needing, whether it runs in a brows
 bun add @greendrake/util
 ```
 
-`npm install @greendrake/util` works equally. The package ships `src/` as it is, with no compiled output and no `.d.ts`, so the consumer's bundler or runtime has to compile TypeScript, as Vite and bun do.
+`npm install @greendrake/util` works equally.
 
 ## Why
 
@@ -14,17 +14,22 @@ Every codebase grows these helpers: an event emitter, a debounce, a retry loop a
 
 The usual places to take them from each bring a constraint along. A framework's own helpers force the framework on the users of a library built on them. Node's `EventEmitter` does not exist in a browser. `fetch` resolves for a `404` or a `500` as it does for a `200`, so code has to check for an error status at every call. This package is those helpers, written once and tested, with no framework and no dependency behind them.
 
+## Trade-offs
+
+- **TypeScript source only.** The package ships `src/` as it is, with no compiled JavaScript and no `.d.ts`. The consumer's bundler or runtime has to compile TypeScript, as Vite and bun do. Node does not load TypeScript from `node_modules`, so plain Node needs a build step or a loader.
+- **Test helpers for bun only.** `./testing` is built on `bun:test`. Other test runners cannot use it.
+
 ## Overview
 
 - **It runs where TypeScript runs.** Nothing here imports a framework or another package. Importing the main entry touches no browser global, so the same code serves a web page, a server and a library used by both. The helpers that need the DOM are in `./browser`, and the ones that need bun's test runner are in `./testing`.
 - **Events are typed.** `Emitter` takes a map from event name to argument list. `emit` and every listener of a declared event are checked against that event's arguments.
-- **Failures can be told apart.** `fetchJson` settles three ways: the parsed body, an `HttpError` for an answer that is not 2xx, and a `NetworkError` when no answer came.
+- **Failures can be told apart.** `fetchJson` resolves with the parsed body. It rejects with an `HttpError` for an answer that is not 2xx, and with a `NetworkError` when no answer came. A 2xx body that is not JSON rejects with the parser's `SyntaxError`.
 - **Waiting can be called off.** A `TimeOutPromise` cancels, a `Retrier` stops, and a `Debouncer` tells a caller whether a later call has superseded it.
 - **Unused helpers cost nothing.** The package is marked `sideEffects: false`, so a bundler drops what an app does not import.
 
 ## Emitter
 
-`Emitter<E extends EventMap>` is typed by an event map: `EventMap = Record<string, unknown[]>` maps each event name to its argument tuple. It is meant to be built on: `Retrier` and `StalenessDetector` below extend it. `on` and `once` return the unsubscribe function. `off` detaches a listener, whichever of the two added it. `emit` calls the `on` listeners first, then calls the `once` listeners and removes them.
+`Emitter<E extends EventMap>` is typed by an event map: `EventMap = Record<string, unknown[]>` maps each event name to its argument tuple. An `interface` needs the index signature `[key: string]: unknown[]` to satisfy `EventMap`, as in the example below. A `type` alias does not. `Emitter` is meant to be built on: `Retrier` and `StalenessDetector` below extend it. `on` and `once` return the unsubscribe function. `off` detaches a listener, whichever of the two added it. `emit` calls the `on` listeners first, then calls the `once` listeners and removes them.
 
 Listeners run synchronously, inside `emit`. A listener that throws stops the emit: the listeners after it do not run, and the error reaches the caller of `emit`.
 
@@ -140,8 +145,8 @@ items.sort(composeComparators<Item>(byPreset('kind', ['grid', 'solar']), byProp(
 ## Fetch
 
 - `safeFetch(...args)` — the same signature as `fetch`. A rejection (DNS failure, connection refused, TLS/CORS rejection, device offline) is rethrown as `NetworkError`. Every rejection is wrapped, so an aborted request also arrives as a `NetworkError`, with the abort's own error as its `cause`. A non-2xx status resolves normally, as with `fetch`.
-- `fetchJson<T>(url, init?)` — `request` over `safeFetch`. It rejects with `NetworkError` on a transport failure, an abort included, and with `ApiResponseError` on a non-2xx status. Otherwise it resolves with the parsed JSON body as `T`.
-- `request<T>(fetch, url, init?)` — one request to a JSON API and its response, made with the `fetch` passed in. `init` is a `RequestInit`. It may carry `json` in place of `body`: the value is sent serialized, with `Content-Type: application/json`. `fetch` is called once and outside any `try`, so its rejection reaches the caller unchanged: "no answer at all" stays distinguishable from any answer. A non-2xx status throws `ApiResponseError`. A 2xx resolves with the body parsed as JSON, or with `null` when the body is empty. A 2xx body that is not JSON throws the parser's `SyntaxError`. The whole response is read into memory. No timeout is set: pass a `signal` in `init` for one.
+- `fetchJson<T>(url, init?)` — `request` over `safeFetch`. It rejects with `NetworkError` on a transport failure, an abort included. Otherwise it settles as `request` does.
+- `request<T>(fetch, url, init?)` — one request to a JSON API and its response, made with the `fetch` passed in. `init` is an `ApiRequestInit`: a `RequestInit`, or one that carries `json` in place of `body`. `json` is sent serialized, with `Content-Type: application/json`. `fetch` is called once and outside any `try`, so its rejection reaches the caller unchanged: "no answer at all" stays distinguishable from any answer. A non-2xx status throws `ApiResponseError`. A 2xx resolves with the body parsed as JSON, or with `null` when the body is empty. A 2xx body that is not JSON throws the parser's `SyntaxError`. The whole response is read into memory. No timeout is set: pass a `signal` in `init` for one.
 - `bearerRequest(fetch, token)` — `request` with `Authorization: Bearer <token()>` on every call. `token` may answer synchronously (a JWT created for each request) or with a promise (an access token held until it nearly expires).
 - `Fetch` — `(url: string, init: RequestInit) => Promise<Response>`: what `request` calls. The global `fetch` is one. So is a test double, which does not have to fake whatever a runtime adds to `typeof fetch`.
 - `ClientOptions` — `{ fetch: Fetch; now: () => number }`: what an API client built on `request` is constructed with. `now` is the clock, in milliseconds as `Date.now` gives them.
@@ -211,18 +216,21 @@ const head = `<title>${escapeHtml(title)}</title>
 <script type="application/ld+json">${scriptJson(structuredData)}</script>`
 ```
 
-## DOM and geolocation
+## Browser
 
-These helpers are the `./browser` entry. They are kept apart from the rest because their types come from TypeScript's DOM lib. A program that type-checks without that lib — a bun service that reaches this package through a dependency, say — then never compiles them. The entry can be imported in Node all the same: the helpers touch `document`, `window` and `navigator` only when called.
+These helpers are the `./browser` entry. They are kept apart from the rest because their types come from TypeScript's DOM lib. A program that type-checks without that lib never compiles them. A bun service that uses this package through one of its dependencies is such a program. The entry can still be imported in Node, because the helpers touch browser globals only when they are called.
 
 - `getReadyStatePromise()` — resolves when `document.readyState` reaches `'complete'`, or immediately if it already has. The module keeps one promise, and every call returns it.
 - `hasFinePointer()` — `matchMedia('(hover: hover) and (pointer: fine)')`: true where the primary input is a mouse or trackpad rather than a finger. No platform reports whether focusing a field will raise an on-screen keyboard, so this check is used to guess that it will not.
 - `toggleFullscreen(el)` — requests fullscreen for `el`, or exits fullscreen if `el` is already the fullscreen element. Where `document.fullscreenEnabled` is false (iPhone Safari), it returns false without acting, and the caller picks a substitute.
+- `devSwitch(name, key): boolean | null` — a switch for working on an app in development. It is set from the browser console instead of through the page's URL. `devSwitch` puts a function called `name` on `window`. Called with no argument, that function stores `true` in localStorage under `key`. Called with `false`, it stores `false`. Called with `null`, it removes the key. Each call then reloads the page, because what such a switch changes is usually decided while the page loads. `devSwitch` returns the stored value, or `null` when there is none. While a value is stored, each call of `devSwitch` logs it with `console.info`, so a switch that was set and forgotten does not go unnoticed. Gate the call on a development build: a shipped page should not offer the function.
 - `getUserLocation(): Promise<UserLocation>` — `navigator.geolocation.getCurrentPosition` with `timeout: LOCATION_TIMEOUT_MS` (5000) and `maximumAge: LOCATION_MAX_AGE_MS` (60000). It resolves with `{ latitude, longitude }`. It rejects with the geolocation error, or with `Error('Location unknown')` when the position carries no coords. The two constants are exported so that an app taking the position from a platform API instead can use the same numbers.
 
 ```ts
-import { getReadyStatePromise, getUserLocation, hasFinePointer, toggleFullscreen } from '@greendrake/util/browser'
+import { devSwitch, getReadyStatePromise, getUserLocation, hasFinePointer, toggleFullscreen } from '@greendrake/util/browser'
 
+// setCompact() / setCompact(false) / setCompact(null) in the console
+const compact = import.meta.env.DEV && devSwitch('setCompact', 'dev:compact') === true
 await getReadyStatePromise()
 if (hasFinePointer()) input.focus()
 if (!toggleFullscreen(viewer)) openOverlayInstead()
@@ -235,7 +243,7 @@ The `./testing` entry is for test files run by `bun test`. It imports `bun:test`
 
 - `stubGlobals(values)` — installs the globals that `values()` returns for the tests of the calling test file, or of a `describe` block when called inside one. `bun test` runs all the files of a run in one process, so they share the global object. Before the first test (`beforeAll`), `stubGlobals` records the global object's own property for each name and puts the stub in. After the last test (`afterAll`), it puts that property back, or removes the name where there was none. Nothing happens at the call itself: when a `-t` filter leaves a file no tests to run, that file touches no global. Each stub is a non-writable, configurable own property of the global object.
 - `memoryStorage()` — returns `{ storage, store }`. `storage` is a `Storage` backed by a `Map` (bun has neither `localStorage` nor `sessionStorage`). Pass it to code that takes a `Storage` as an argument, or install it with `stubGlobals`. `store` is the `Map`, for the test to inspect and clear.
-- `recordingFetch(answer)` — returns `{ fetch, requests }`. `fetch` is a `Fetch` that stands in for a server: hand it to a client built on `request`. Each request is recorded in `requests`, in order, as its `url`, `method`, `headers` (a `Headers`) and `body` as given. It is answered with whatever `answer(request)` returns. An `answer` that throws makes the call reject, as a fetch that got no answer does.
+- `recordingFetch(answer)` — returns `{ fetch, requests }`. `fetch` is a `Fetch` that stands in for a server: hand it to a client built on `request`. Each request is recorded in `requests`, in order, as a `RecordedRequest`: its `url`, `method`, `headers` (a `Headers`) and `body` as given. It is answered with whatever `answer(request)` returns. An `answer` that throws makes the call reject, as a fetch that got no answer does.
 
 ```ts
 import { test } from 'bun:test'

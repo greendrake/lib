@@ -2,10 +2,10 @@ import type { Server, WebSocketHandler } from 'bun'
 import { AUTH_LOGOUT_METHOD, AUTH_TOKEN_METHOD, TOKEN_PARAM } from '@greendrake/rpc'
 import { admitsOrigin, type OriginPolicy } from '@greendrake/util'
 import { unwrapArguments } from './arguments'
-import { failure, type Dispatcher } from './dispatcher'
+import { failure, readFrame, type Dispatcher } from './dispatcher'
 import { peerAddress } from './http'
 import type { Connection, ConnectionData, ConnRegistry } from './registry'
-import type { IncomingFrame, IncomingRequest, RpcResponse } from './types'
+import type { IncomingRequest, RpcResponse } from './types'
 
 export interface WebSocketHandlerOptions<P> {
     // Run once the socket can be written to, after the registry has greeted it
@@ -28,8 +28,9 @@ export interface WebSocketHandlerOptions<P> {
 export interface RpcWebSocket<P> {
     // Resolves the handshake credential and hands the socket to Bun. Undefined
     // once it has — what a `Bun.serve` fetch answers for an upgraded request —
-    // and otherwise the refusal to answer with: 403 for an origin not
-    // admitted, 400 for a request Bun would not upgrade.
+    // and otherwise the response to answer with: 403 for an origin not
+    // admitted, 500 for a fault resolving the credential, 400 for a request
+    // Bun would not upgrade.
     upgrade(request: Request, server: Server<ConnectionData<P>>): Promise<Response | undefined>
     // Pass to `Bun.serve`'s `websocket`.
     handlers: WebSocketHandler<ConnectionData<P>>
@@ -46,16 +47,27 @@ export const websocketHandler = <P>(dispatcher: Dispatcher<P>, registry: ConnReg
     const tokenParam = options.tokenParam ?? TOKEN_PARAM
     const origins = options.origins ?? []
 
-    const reply = (conn: Connection<P>, id: string | undefined, response: RpcResponse): void =>
+    // A socket that has closed is answered with nothing: Bun would throw
+    // writing to it, and work still running when it went finishes after.
+    const reply = (conn: Connection<P>, id: string | undefined, response: RpcResponse): void => {
+        if (conn.data.controller.signal.aborted) {
+            return
+        }
         registry.send(conn, {
             type: 'response',
             id,
             ...response
         })
+    }
 
     // Who the connection is from here on: the index follows, and the frame that
-    // asked is answered once it does.
+    // asked is answered once it does. A socket that closed while its auth frame
+    // waited binds as no one: the registry has let it go, and registering it
+    // again would keep it there for good.
     const bindAs = (conn: Connection<P>, request: IncomingRequest, principal: P | null): void => {
+        if (conn.data.controller.signal.aborted) {
+            return
+        }
         conn.data.principal = principal
         registry.register(conn)
         reply(conn, request.id, { success: true })
@@ -91,20 +103,23 @@ export const websocketHandler = <P>(dispatcher: Dispatcher<P>, registry: ConnReg
     ])
 
     // One call off the socket: run behind the gate, under a signal its caller
-    // can abort by nonce, and answered unless that caller has gone or aborted it.
+    // can abort by nonce, and answered unless that caller has gone or aborted
+    // it. The socket closing does not abort it: a call the client sends and
+    // then leaves — a reload, the app closed, the network gone — runs to the
+    // end. Cut short, a write could stop half done, and the client, gone
+    // before any answer, could not tell whether it took effect.
     const call = (conn: Connection<P>, request: IncomingRequest): void => {
         const own = new AbortController()
         const { nonce } = request
         if (nonce) {
             conn.data.abortable.set(nonce, own)
         }
-        const signal = AbortSignal.any([conn.data.controller.signal, own.signal])
         void conn.data.gate
             .then(() =>
                 dispatcher.dispatch(request, {
                     principal: conn.data.principal,
                     clientIp: conn.data.clientIp,
-                    signal,
+                    signal: own.signal,
                     topics: {
                         join: topic => registry.join(conn, topic),
                         leave: topic => registry.leave(conn, topic)
@@ -115,9 +130,8 @@ export const websocketHandler = <P>(dispatcher: Dispatcher<P>, registry: ConnReg
                 if (nonce && conn.data.abortable.get(nonce) === own) {
                     conn.data.abortable.delete(nonce)
                 }
-                // Aborted, nobody wants the answer; and when the socket went
-                // while the handler ran, Bun would throw writing it.
-                if (!signal.aborted) {
+                // Aborted, nobody wants the answer.
+                if (!own.signal.aborted) {
                     reply(conn, request.id, response)
                 }
             })
@@ -129,9 +143,14 @@ export const websocketHandler = <P>(dispatcher: Dispatcher<P>, registry: ConnReg
             if (origin !== null && !sameOrigin(origin, request) && !admitsOrigin(origins, origin)) {
                 return new Response(null, { status: 403 })
             }
-            const token = new URL(request.url).searchParams.get(tokenParam)
+            const caller = await dispatcher.identify(new URL(request.url).searchParams.get(tokenParam), request.signal, null)
+            // The fault is reported; a handshake has no envelope to carry it,
+            // and a browser is shown nothing of a failed one anyway.
+            if ('fault' in caller) {
+                return new Response(null, { status: 500 })
+            }
             const data: ConnectionData<P> = {
-                principal: token && dispatcher.auth ? await dispatcher.auth.resolveToken(token, request.signal) : null,
+                principal: caller.principal,
                 controller: new AbortController(),
                 clientIp: dispatcher.clientIp(request, peerAddress(request, server)),
                 gate: Promise.resolve(),
@@ -150,10 +169,8 @@ export const websocketHandler = <P>(dispatcher: Dispatcher<P>, registry: ConnReg
                 options.onOpen?.(conn)
             },
             message(conn, raw) {
-                let frame: IncomingFrame
-                try {
-                    frame = JSON.parse(registry.codec.decode(String(raw))) as IncomingFrame
-                } catch {
+                const frame = readFrame(registry.codec, String(raw))
+                if (frame === null) {
                     reply(conn, undefined, failure('INVALID_JSON'))
                     return
                 }
@@ -162,32 +179,25 @@ export const websocketHandler = <P>(dispatcher: Dispatcher<P>, registry: ConnReg
                 if (frame.abort !== undefined) {
                     conn.data.abortable.get(frame.abort)?.abort()
                 }
-                const { method } = frame
                 // An abort and nothing else, which is answered with nothing.
-                if (method === undefined) {
+                if (frame.method === undefined) {
                     return
                 }
-                const request: IncomingRequest = { ...frame, method }
-                const bind = authFrames.get(method)
+                const bind = authFrames.get(frame.method)
                 if (!bind) {
-                    call(conn, request)
+                    call(conn, frame)
                     return
                 }
                 // An auth frame changes who every later call on this socket is
                 // made by, so it goes on the gate the calls wait behind: a
                 // request sent right after one must not race it and come back
-                // UNAUTHENTICATED. The chain is kept fulfilled — a rejected gate
+                // AUTH_REQUIRED. The chain is kept fulfilled — a rejected gate
                 // would silently strand every frame behind it.
-                conn.data.gate = conn.data.gate
-                    .then(() => bind(conn, request))
-                    .catch((e: unknown) => {
-                        dispatcher.onFault(method, e)
-                        reply(conn, request.id, failure('INTERNAL_ERROR'))
-                    })
+                conn.data.gate = conn.data.gate.then(() => bind(conn, frame)).catch((e: unknown) => reply(conn, frame.id, dispatcher.fault(frame.method, e, conn.data.controller.signal)))
             },
             close(conn) {
-                // Every handler still running on this socket learns its caller
-                // is gone, and abandons whatever I/O it is waiting on.
+                // The calls still running on this socket run to the end and
+                // answer no one (see call).
                 conn.data.controller.abort()
                 options.onClose?.(conn)
                 registry.unregister(conn)

@@ -25,7 +25,7 @@ The obvious way is HTTP routes for the calls and a WebSocket handler for the pus
 - **One dispatch table, two transports.** A method is defined once: what it asks of its caller, the schema of its argument, and its handler. HTTP and the WebSocket both dispatch through that definition, so the checks and the error codes are the same on both.
 - **An argument's type comes from its validation.** `args` takes any [Standard Schema](https://standardschema.dev) validator, and the handler's parameter has the schema's output type. A method with no schema takes no argument. So a handler never receives a value that nothing has checked.
 - **The application defines identity.** It says how a credential becomes a principal, and what each method asks of one. The principal is a type of the application's own.
-- **Abandoned work stops.** Each handler gets a signal that aborts when its caller disconnects or cancels the call.
+- **A call the client cancels stops; one it leaves does not.** Each handler gets a signal that aborts when the client cancels the call. A client that disconnects leaves its calls running to the end, so that no write stops half done.
 - **Pushes go to whom they are for.** The registry sends an event to one user's sockets, to every socket, or to the sockets that joined a topic. A topic is a named group of sockets: the application picks the name, and a method joins its caller's socket to it.
 - **State, not only events.** A document is state that the server keeps current on the sockets. A socket is sent the whole document first, and a patch on each change after that, in order.
 - **One contract types both ends.** The method map that a client is typed by is the contract. `MethodDefs<C, P>` holds the dispatch table to it: each schema has to produce the argument that the contract declares, and each handler has to return the result. A call or a handler that disagrees with the contract does not compile.
@@ -71,7 +71,7 @@ Bun.serve({
 
 ## Setup
 
-The package ships its TypeScript source as it is: `src/main.ts` is the entry, with no build step and no `.d.ts`. Bun runs it directly, and your type-check reads the source rather than declarations. Extend `@greendrake/dev-config/tsconfig/node.json` with `"types": ["bun"]`, and `strict.json` over it if you like. This package checks itself under both, without the DOM lib. It imports the message types of `@greendrake/rpc`, so that check covers them too, and neither package needs anything from your compiler options.
+The package ships its TypeScript source as it is: `src/main.ts` is the entry, with no build step and no `.d.ts`. Bun runs it directly. Your type-check reads this source rather than declarations, so the source has to compile under your options. It compiles under [`@greendrake/dev-config`](../dev-config)'s `tsconfig/node.json` with `"types": ["bun"]`, and with that package's `tsconfig/strict.json` added, without the DOM lib. The `@greendrake/rpc` source it imports compiles under both too.
 
 ## Methods
 
@@ -90,7 +90,7 @@ interface MethodDef<A = void, R = unknown, P = never> {
 
 `method()` returns its argument unchanged, and exists for type inference. A definition written inline in a table typed `Methods<P>` has nowhere to get its argument type from, because that type erases it. Wrap each entry in `method()`, and the schema's output type reaches the handler's parameter. A table typed by a contract needs no `method()` (see [Typing both ends](#typing-both-ends)).
 
-`HandlerContext` carries `principal`, `locale`, `clientIp` and `signal`. The signal aborts when the caller goes away: an HTTP client disconnects, a WebSocket closes, or the client aborts the call. Pass it to whatever I/O the handler does, so that work nobody is waiting for is abandoned rather than run to completion. The context also carries `topics`, the topics that the calling socket is in (see [Pushing](#pushing)). `topics` is `null` for a call that came over HTTP.
+`HandlerContext` carries `principal`, `locale`, `clientIp` and `signal`. The signal aborts when the client aborts the call by its nonce, over a WebSocket (see [Transports](#transports)). Pass it to any I/O the handler may stop when the client cancels the call. A client going away does not abort the signal. When a socket closes or an HTTP client disconnects, the call runs to the end and its response is not sent. A client that is gone before the answer cannot learn whether the call took effect. Cancelling the call could stop a write half done, so the call is not cancelled. The context also carries `topics`, a `Topics` for the topics that the calling socket is in (see [Pushing](#pushing)). `topics` is `null` for a call that came over HTTP.
 
 ### Argument validation
 
@@ -102,13 +102,15 @@ interface MethodDef<A = void, R = unknown, P = never> {
 
 `field` is the issue's path joined with dots. A form can use it as the key for its per-field messages.
 
+`arguments` may hold the argument in an array, as `@greendrake/rpc` sends it, or bare. `unwrapArguments(raw)` returns it either way. `validateArguments(schema, value)` validates it: it resolves to the schema's output, or rejects with the `INVALID_ARGUMENT` `ApiError` above.
+
 ### Authentication
 
-The principal type is the application's own. It is the type `P`: whatever the application identifies its callers by, such as a user id, a session or an operator. An `AuthResolver<P>` turns a credential into a principal, or into `null` where the credential names nobody. `null` means an anonymous caller, not a refusal, since what a method requires of its caller is the method's business. `keyAuthResolver(key, principal)` is the static-key pattern: one pre-shared secret stands for one principal. It suits a dashboard for operators, or a deployment tool. It compares in constant time, and an empty key matches nothing.
+The principal type is the application's own. It is the type `P`: whatever the application identifies its callers by, such as a user id, a session or an operator. An `AuthResolver<P>` is `{ resolveToken(token: string, signal: AbortSignal): Promise<P | null> }`. It turns a credential into a principal, or into `null` where the credential names nobody. `null` means an anonymous caller, not a refusal, since what a method requires of its caller is the method's business. The signal aborts when the client goes before the token is resolved: the handshake request is aborted, or the socket that sent `auth.token` closes. Over HTTP it never aborts. A resolver that fails is a fault (see [Faults and addresses](#faults-and-addresses)). `keyAuthResolver(key, principal)` is the static-key pattern: one pre-shared secret stands for one principal. It suits a dashboard for operators, or a deployment tool. It compares in constant time, and an empty key matches nothing.
 
 What a method asks of its caller is its `MethodAccess<P>`, decided in this order:
 
-1. `auth: 'required'` refuses a caller that no credential named, with `AUTH_REQUIRED`. `'none'` lets anyone through.
+1. `auth`, an `AuthRequirement`: `'required'` refuses a caller that no credential named, with `AUTH_REQUIRED`. `'none'` lets anyone through.
 2. `access`, where the method has one, is the method's own policy over the caller's principal. The principal is `null` for an anonymous caller of an `auth: 'none'` method. `true` admits the caller, and anything else is the code the call is refused with.
 
 ```ts
@@ -131,38 +133,43 @@ The nonce is checked once the method, the principal and its access are settled, 
 
 ### Faults and addresses
 
-`createDispatcher(methods, options)` also takes:
+`createDispatcher(methods, options)` also takes, in its `DispatcherOptions<P>`:
 
-- `onFault(method, error)` — receives each fault. A fault is anything a method fails with other than an `ApiError`, while its caller is still waiting. `console.error` unless given.
-- `clientIp(request, peer)` — how both transports derive `ctx.clientIp`. It is the socket peer's address unless given, because a client can write any address into a header. `trustProxy` takes the rightmost `X-Forwarded-For` entry, which is the address the proxy in front saw. It is for a service that every request reaches through a proxy that appends to that header.
-- `locale` — a `LocaleResolver`, which maps the language tag a request carries onto one the application supports.
+- `onFault(method, error)` — receives each fault: anything a method fails with other than an `ApiError`, unless the client aborted the call. A failure of the token resolver, or of an in-band auth method, is a fault too, unless its signal had aborted by then (see [Authentication](#authentication)). A fault is answered `INTERNAL_ERROR`, and at the WebSocket handshake with a 500. `method` is `null` for a fault at the handshake, which carries no call. `console.error` unless given.
+- `clientIp(request, peer)` — a `ClientIpResolver`: how both transports derive `ctx.clientIp`. It is the socket peer's address unless given, because a client can write any address into a header. `trustProxy` takes the rightmost `X-Forwarded-For` entry, which is the address the proxy in front saw. It is for a service that every request reaches through a proxy that appends to that header.
+- `locale` — a `LocaleResolver`, which maps the language tag a request carries onto one the application supports. Without one, `ctx.locale` is `''`.
+
+`createDispatcher` returns a `Dispatcher<P>`. Its `dispatch(request, context)` runs one request to its response, an `RpcResponse`. `request` is an `IncomingRequest`: an `RpcRequest`, with the `id` a socket's frame carries. `context` is a `CallContext<P>`: the `HandlerContext` without `locale`. The dispatcher's other members are what the transports use.
 
 ## Transports
 
-`httpHandler(dispatcher, { codec?, credential? })` returns `(request, server) => Promise<Response>`. It takes POST only (405 otherwise), one call per request. The credential is the `Bearer` token of the `Authorization` header, unless `credential(request)` says otherwise.
+`httpHandler(dispatcher, { codec?, credential? })` returns `(request, server) => Promise<Response>`. Its options are an `HttpHandlerOptions`. It takes POST only (405 otherwise), one call per request. It sends no CORS headers and answers a preflight `OPTIONS` with 405. A page on another origin needs CORS handled in front of it. The credential is the `Bearer` token of the `Authorization` header, unless `credential(request)` says otherwise. `bearerToken(request)` is that default: the token of a `Bearer` `Authorization` header, or `''`.
 
-`websocketHandler(dispatcher, registry, options)` returns `{ upgrade, handlers }`. `upgrade(request, server)` returns `undefined` once Bun has upgraded the request, which is what a `fetch` handler returns for an upgraded request. Otherwise it returns the refusal: 403 for an origin that is not admitted, 400 for a request that is not a WebSocket handshake. Calls run concurrently, and the `id` that the client puts on each frame pairs each response with its request. Options:
+`websocketHandler(dispatcher, registry, options)` returns an `RpcWebSocket<P>`, `{ upgrade, handlers }`. `upgrade(request, server)` resolves to `undefined` once Bun has upgraded the request, which is what a `fetch` handler returns for an upgraded request. Otherwise it resolves to the response to answer with: 403 for an origin that is not admitted, 500 for a fault resolving the credential, 400 for a request that is not a WebSocket handshake. Calls run concurrently, and the `id` that the client puts on each frame pairs each response with its request. Its options, a `WebSocketHandlerOptions<P>`:
 
-- `origins` — the browser origins admitted besides the endpoint's own, which is always admitted. It is `@greendrake/util`'s `OriginPolicy`: `'*'`, a list, or a predicate. A browser page anywhere can open a socket to any host. Without this check, any page a user visits could call the service as that user. A client that sends no `Origin` header is not a browser, and is not checked.
+- `origins` — the browser origins admitted besides the endpoint's own, which is always admitted. It is [`@greendrake/util`](../util)'s `OriginPolicy`: `'*'`, a list, or a predicate. A browser page anywhere can open a socket to any host. Without this check, any page a user visits could call the service as that user. A client that sends no `Origin` header is not a browser, and is not checked.
 - `tokenParam` — the query parameter that carries the handshake credential, `token` unless given. A query parameter is the only place where a browser's WebSocket constructor lets a page put a credential, and a reconnect sends it again.
 - `authFrames` — `{ token, logout }`, the methods that bind the socket to a token's principal and unbind it. They are the protocol's `auth.token` and `auth.logout` unless given. These methods change who every later call on that socket is made by. So on each connection they run one at a time, and a call waits for those sent before it. Otherwise a call sent right after a bind would race it and come back `AUTH_REQUIRED`.
-- `onOpen(conn)`, `onClose(conn)`.
+- `onOpen(conn)` — runs once the socket has been sent every document that goes to every socket. `conn` is a `Connection<P>`: Bun's `ServerWebSocket`, whose `data` (`ConnectionData<P>`) holds `principal` and `clientIp`.
+- `onClose(conn)` — runs before the socket leaves the registry.
 
-A frame carrying `abort: <nonce>` cancels the request that the nonce names, on the same socket. That request's handler has its `signal` aborted, and its response is never sent.
+A frame carrying `abort: <nonce>` cancels the request that the nonce names, on the same socket. That request's handler has its `signal` aborted, and its response is never sent. `IncomingFrame` is the type of what a socket carries: a request, an abort, or both.
 
 No push is dropped silently. Bun drops a frame once a socket's send buffer passes its `backpressureLimit`. `handlers` sets `closeOnBackpressureLimit`, so such a socket is closed instead. Otherwise a client that has stopped reading would hold wrong state without knowing it. Once it reconnects, its re-read (`liveBinding`) or the documents it is sent as it connects put it right.
 
-A codec applies to every message, in both directions. It is for a service whose clients obscure or encrypt their payloads. Pass it as `new ConnRegistry({ codec })` for the socket, and as `httpHandler(dispatcher, { codec })` for the endpoint.
+A codec applies to every message, in both directions. It is for a service whose clients obscure or encrypt their payloads. Pass it as `new ConnRegistry({ codec })` for the socket, and as `httpHandler(dispatcher, { codec })` for the endpoint. The `Codec` type, like `RpcRequest` and `RpcResponse`, is `@greendrake/rpc`'s, re-exported.
 
 ## Pushing
 
-`ConnRegistry<P>` holds every open socket, and indexes the sockets by principal and by [topic](#topics). A primitive principal is its own key. An object principal is a new object for every socket its credential is resolved on. So the registry has to be given the key that the sockets of one principal share: `new ConnRegistry<User>({ userKey: user => user.id })`. The type requires `userKey` for an object principal.
+`ConnRegistry<P>` holds every open socket, and indexes the sockets by principal and by [topic](#topics). A primitive principal is its own key. An object principal is a new object for every socket its credential is resolved on. So the registry has to be given the key that the sockets of one principal share: `new ConnRegistry<User>({ userKey: user => user.id })`. The type requires `userKey` for an object principal. The options are a `ConnRegistryOptions<P>`: `userKey` and the `codec` (see [Transports](#transports)). The registry's `register`, `unregister`, `join` and `leave` are how `websocketHandler` keeps it current, and an application does not call them.
 
 ```ts
 registry.emitToUser(userKey, 'thread.updated', { id }) // {type:'event', event, data} to that user's sockets
 registry.broadcastEvent('job.progress', progress) // …to every socket
 registry.broadcastData('telemetry', reading) // the bare {type, data} form
 ```
+
+`sendToUser(userKey, frame)` sends any frame to that user's sockets, and `send(conn, frame)` sends one to a single socket. A frame is an `EventFrame` (`{type:'event', event, data}`), a `DataFrame` (the bare `{type, data}`) or a `WsResponse` (a response, as a socket carries it).
 
 Code that produces pushes takes the `EventSink` interface (`emitToUser` + `broadcastEvent`) rather than the class, so it works with anything that implements the interface. On the client, `@greendrake/rpc`'s `liveBinding` subscribes to these pushes. It applies each push or re-reads, and re-reads again after a dropped socket reconnects.
 
@@ -178,7 +185,7 @@ const cameras = registry.document('cameras', () => fleet.states()) // { gate: {�
 fleet.onChange(() => cameras.refresh())
 ```
 
-- **The whole document.** `document(type, produce)` produces the state at once. Every socket that opens is sent that state whole: `{type, data: {doc}}`.
+- **The whole document.** `document(type, produce)` produces the state at once, and returns its `Document` handle. Every socket open now, and every socket that opens later, is sent the state as last published, whole: `{type, data: {doc}}`.
 - **Patches.** Each `refresh()` produces the state again. Every socket is sent the RFC 7386 merge patch from the last state to this one: `{type, data: {patch}}`. Objects merge, `null` removes a member, and anything else replaces, so collections are objects keyed by id. Nothing is sent when nothing changed, so a producer calls `refresh` on any change it knows of.
 - **Shape.** The state must be a JSON object, or `document` throws. A member produced as `null` is dropped, the same as a member left out, since a patch could not tell the two apart.
 - **Ordering.** Sends are synchronous, so no patch can precede or overtake a socket's document.
@@ -186,8 +193,10 @@ fleet.onChange(() => cameras.refresh())
 State that only some sockets want, the ones that asked for it, is a document sent to the members of a [topic](#topics) alone:
 
 ```ts
-const unit = registry.document('unit/web', () => ({ status }), { topic: 'unit/web' })
+const job = registry.document('job:42', () => ({ status }), { topic: 'job:42' })
 ```
+
+The third argument is a `DocumentOptions`.
 
 - **The whole document.** A socket is sent the whole document as it joins the topic. The send is synchronous, inside `join`, so the document goes out before the joining call's response. A socket already in the topic is not sent it again.
 - **Patches** go to the topic's members alone. A socket that leaves or closes is sent nothing further. A reconnected socket is in no topic, so its client joins again.
@@ -230,7 +239,7 @@ The registry is also an `Audience`. `size` is how many sockets are open. `onPres
 
 Errors are codes, not sentences, so that client code can compare them. A handler reports an outcome of its own with `throw new ApiError(code, details?)`. Anything else it throws is a fault, which is reported to `onFault` and answered `INTERNAL_ERROR`. A refusal by `access` is answered with the code `access` returned.
 
-`@greendrake/rpc`'s README lists the codes that the protocol itself answers with. Here, the details of `INVALID_ARGUMENT` are one `{ field, message }` per schema issue. A call over HTTP to a method that subscribes its caller (`topicsOf`) is refused with `WEBSOCKET_REQUIRED`. This server sets no body limit of its own, so it never answers `REQUEST_TOO_LARGE`: Bun's `maxRequestBodySize` limits a body.
+`@greendrake/rpc`'s README lists the codes that the protocol itself answers with. Here, the details of `INVALID_ARGUMENT` are one `{ field, message }` per schema issue. A call over HTTP to a method that subscribes its caller (`topicsOf`) is refused with `WEBSOCKET_REQUIRED`. This server sets no body limit of its own, so it never answers `REQUEST_TOO_LARGE`: Bun's `maxRequestBodySize` limits a body. This server refuses no client: it never closes a socket with `REFUSED_CLOSE_CODE`.
 
 A code ending `_NOT_FOUND` becomes a `NotFoundError` on the client. It is the only kind of code that `@greendrake/rpc` maps to an error class of its own.
 
@@ -267,4 +276,4 @@ The client is `new RpcClient<ApiMethods>(transport)`. Each entry of the table ta
 
 The contract describes an argument as the handler receives it, which is what the schema produces. Where a schema fills in a default, the contract still declares the field, and a typed client sends it.
 
-The contract is a module of its own so that a client's type-check reads the contract and nothing else. A client typed from the server's table instead would compile everything that the handlers import: the server's storage, its other services, and their SDKs. `examples/service-pair` is a working server and client built this way.
+The contract is a module of its own so that a client's type-check reads the contract and nothing else. A client typed from the server's table instead would compile everything that the handlers import: the server's storage, its other services, and their SDKs.

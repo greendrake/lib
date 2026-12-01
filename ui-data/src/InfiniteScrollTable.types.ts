@@ -1,4 +1,5 @@
 import type { Component, Ref } from 'vue'
+import type { ItemStepper } from '@greendrake/ui'
 
 export interface ColumnDefinition<T = Record<string, unknown>> {
     /** The row's value the column shows, sorts and searches by: a dotted field reads a path into the row (valueAt). */
@@ -48,7 +49,7 @@ export interface LoaderResponse<T> {
 }
 
 // `background` is true when the load was not asked for by the person looking
-// at the table — a live binding re-reading after a server push or a dropped
+// at the table — the app re-reading after a server push or a dropped
 // connection. What that means for the request is the caller's: typically a
 // quiet call that shows no spinner and raises no error prompt.
 export type LoaderFunction<T> = (params: LoaderParams, loading: Ref<boolean>, background: boolean) => Promise<LoaderResponse<T>>
@@ -118,8 +119,9 @@ export interface VisibleRange {
 
 // The imperative row-surgery surface InfiniteScrollTable exposes. CrudPanel
 // consumes it internally; consumers type their template refs with it to keep
-// row types flowing (`ref<InfiniteScrollTableExposed<Host>>()`).
-export interface InfiniteScrollTableExposed<T = Record<string, unknown>> {
+// row types flowing (`ref<InfiniteScrollTableExposed<Host>>()`). As an
+// ItemStepper, it places its rows, by key, in the order it shows them.
+export interface InfiniteScrollTableExposed<T = Record<string, unknown>> extends ItemStepper<T> {
     refresh: (background?: boolean) => Promise<void>
     patchRow: (keyValue: string | number, data: Partial<T>) => boolean
     addRow: (data: T, position?: RowPosition) => void

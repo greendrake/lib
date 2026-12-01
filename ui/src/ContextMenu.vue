@@ -10,10 +10,12 @@ const appendTo = () => document.body
 <script setup lang="ts">
 import { ref } from 'vue'
 import { Tippy, type TippyComponent } from 'vue-tippy'
+import { swallowEscapeUp } from './modalStack'
 
 // A menu at the pointer in place of the browser's own: open(event) from a
 // contextmenu listener shows it there. Choosing an item closes it and runs
-// the item; a press outside it, or any key, closes it.
+// the item; a press outside it, or any key, closes it — Escape the menu alone,
+// not a modal it shows over.
 defineProps<{
     items: ContextMenuItem[]
 }>()
@@ -25,8 +27,12 @@ const pointer = (): DOMRect => at
 // Any key closes the menu while it shows. Unmounted while it shows, it is
 // destroyed without hiding: that ends the listening too.
 const hide = (): void => tip.value!.hide()
-const listen = (): void => document.addEventListener('keydown', hide)
-const unlisten = (): void => document.removeEventListener('keydown', hide)
+const onKeyDown = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape') swallowEscapeUp()
+    hide()
+}
+const listen = (): void => document.addEventListener('keydown', onKeyDown)
+const unlisten = (): void => document.removeEventListener('keydown', onKeyDown)
 
 function open(e: MouseEvent): void {
     e.preventDefault()
@@ -43,7 +49,7 @@ defineExpose({ open })
 </script>
 <template>
     <Tippy ref="tip" to="parent" trigger="manual" theme="ContextMenu" role="menu" placement="bottom-start" interactive :append-to="appendTo" :aria="{ content: null, expanded: false }" :arrow="false" :offset="[0, 0]" :duration="0" :get-reference-client-rect="pointer" :on-show="listen" :on-hide="unlisten" :on-destroy="unlisten">
-        <button v-for="item in items" :key="item.label" type="button" role="menuitem" class="ContextMenu__item" @click="choose(item)">{{ item.label }}</button>
+        <button v-for="(item, i) in items" :key="i" type="button" role="menuitem" class="ContextMenu__item" @click="choose(item)">{{ item.label }}</button>
     </Tippy>
 </template>
 <style lang="scss">

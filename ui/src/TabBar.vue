@@ -133,10 +133,9 @@ const activeIndex = computed(() => props.tabs.findIndex(t => t.id === props.mode
                 border-block-end: 1px solid var(--border-color-light);
             }
 
-            // Expand/collapse caret — an accordion idiom. The right-chevron used
-            // before reads as "drill into a subpage", but the section expands
-            // inline. The caret points down when collapsed and flips up on the
-            // open section (so the expanded row keeps a visible affordance).
+            // Expand/collapse caret, an accordion idiom: the section expands in
+            // place rather than opening a subpage. It points down when collapsed
+            // and flips up on the open section.
             &::after {
                 content: '\25BE';
                 margin-inline-start: auto;

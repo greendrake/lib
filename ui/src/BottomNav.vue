@@ -26,24 +26,13 @@ defineProps<{
 const emit = defineEmits<{ select: [id: string] }>()
 </script>
 <template>
-    <!-- Fixed bottom tab bar for narrow viewports. Apps style the per-tab icon
-         via the .BottomNav__icon--<id> class hook (mask-image pattern) and hide
-         the bar on wide viewports; the safe-area inset is honoured here so the
-         bar clears the home indicator in native shells. The badge is a sibling
-         of the masked icon, not a child — a mask clips its descendants. -->
-    <nav class="BottomNav">
-        <component
-            :is="tab.to ? link : 'button'"
-            v-for="tab in tabs"
-            :key="tab.id"
-            :to="tab.to"
-            :type="tab.to ? undefined : 'button'"
-            class="BottomNav__tab"
-            :class="{ 'BottomNav__tab--active': tab.active }"
-            :aria-current="tab.to && tab.active ? 'page' : undefined"
-            :aria-expanded="tab.to ? undefined : tab.active"
-            @click="tab.to || emit('select', tab.id)"
-        >
+    <!-- Bottom tab bar for narrow viewports, floating over the content. Apps
+         style the per-tab icon via the .BottomNav__icon--<id> class hook
+         (mask-image pattern) and hide the bar on wide viewports. The badge is a
+         sibling of the masked icon, not a child — a mask clips its
+         descendants. -->
+    <nav class="BottomNav" data-menu-anchor>
+        <component :is="tab.to ? link : 'button'" v-for="tab in tabs" :key="tab.id" :to="tab.to" :type="tab.to ? undefined : 'button'" class="BottomNav__tab" :class="{ 'BottomNav__tab--active': tab.active }" :aria-current="tab.to && tab.active ? 'page' : undefined" :aria-expanded="tab.to ? undefined : tab.active" @click="tab.to || emit('select', tab.id)">
             <span class="BottomNav__glyph" aria-hidden="true">
                 <span class="BottomNav__icon" :class="`BottomNav__icon--${tab.id}`"></span>
                 <span v-if="tab.badge" class="BottomNav__badge">{{ tab.badge }}</span>
@@ -54,23 +43,33 @@ const emit = defineEmits<{ select: [id: string] }>()
              actions, which on a narrow viewport have nowhere else persistent to
              live. Empty on every page that offers none, and the tabs take the
              whole bar then — so a page with actions narrows them, which is the
-             cost of not reserving a cell nothing usually fills. -->
+             cost of not reserving a cell nothing usually fills. A menu opened
+             from it lines up with the bar's edge (data-menu-anchor, see
+             MenuButton), not its button's. -->
         <slot />
     </nav>
 </template>
 <style lang="scss">
 @use '@greendrake/scss-kit' as *;
+// A bar floating over the content, which stays in view through it, blurred.
+// Its top edge lies --bottomnav-clearance above the viewport's bottom edge: the
+// band below the bar is what it floats on, and the app sizes that band — to
+// clear the home indicator, say. The sides keep the gap, with the safe-area
+// insets of a phone held sideways added.
 .BottomNav {
     position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: z('sticky');
+    left: calc(var(--bottomnav-gap) + var(--safe-area-inset-left, 0px));
+    right: calc(var(--bottomnav-gap) + var(--safe-area-inset-right, 0px));
+    bottom: calc(var(--bottomnav-clearance) - var(--bottomnav-height));
+    z-index: z('nav');
+    box-sizing: border-box;
     display: flex;
-    height: calc(var(--bottomnav-height) + var(--safe-area-inset-bottom, 0px));
-    padding-bottom: var(--safe-area-inset-bottom, 0px);
-    background: var(--form-background);
-    border-top: 1px solid var(--border-color-light);
+    height: var(--bottomnav-height);
+    // The active tab's highlight sits inset within the bar, its corners rounded
+    // as the bar's are.
+    padding: var(--space-1);
+    border-radius: var(--bottomnav-radius);
+    @include floating-panel;
     &__tab {
         flex: 1 1 0;
         // Holds the tab to its share of the bar however long its label, which
@@ -88,9 +87,14 @@ const emit = defineEmits<{ select: [id: string] }>()
         // default cursor where the link has the hand.
         background: none;
         border: none;
+        border-radius: var(--bottomnav-radius);
         font: inherit;
         &--active {
             color: var(--accent-color);
+            // Opaque, on the raised-control tone: what lies beneath the bar
+            // shows through the bar, never through the label the accent
+            // paints, which keeps its contrast against this in either mode.
+            background: var(--form-background-hover);
             .BottomNav__icon {
                 background-color: var(--accent-color);
             }
@@ -132,9 +136,8 @@ const emit = defineEmits<{ select: [id: string] }>()
         overflow: hidden;
         white-space: nowrap;
         text-overflow: ellipsis;
-        // Follow the tab's own colour (muted when inactive, accent when active).
-        // Without this the theme's global `a span` link tint paints every label
-        // violet, so the active/inactive distinction collapses to just the icon.
+        // Follow the tab's own colour (muted when inactive, accent when active),
+        // against any page-wide rule that colours `a span`.
         color: inherit;
     }
 }

@@ -1,8 +1,16 @@
 import type { ServerWebSocket } from 'bun'
-import type { RpcRequest } from '../src/main'
+import { REFUSED_CLOSE_CODE, type RpcRequest } from '../src/main'
+
+// What a socket was opened with: a `refuse` query parameter makes the server
+// refuse its client with that code.
+interface SocketData {
+    refuse: string | null
+}
 
 export interface WsServerHarness {
     url: string
+    // Sockets the server has opened, refused ones included.
+    opened: () => number
     // Credentials the server has been asked to bind, in order.
     authCalls: string[]
     // Push a frame to every connected socket.
@@ -12,7 +20,7 @@ export interface WsServerHarness {
     socketCount: () => number
     // Snapshot of the live sockets, for a test that must keep speaking from
     // the ones it captured after the client has disowned them.
-    sockets: () => ServerWebSocket<unknown>[]
+    sockets: () => ServerWebSocket<SocketData>[]
     stop: () => void
 }
 
@@ -21,22 +29,32 @@ export interface WsServerHarness {
 // each gets its own port, so files neither share state nor race each other's
 // teardown.
 export const startWsServer = (): WsServerHarness => {
-    const sockets = new Set<ServerWebSocket<unknown>>()
+    const sockets = new Set<ServerWebSocket<SocketData>>()
     const authCalls: string[] = []
+    let opened = 0
     const server = Bun.serve({
         port: 0,
         fetch(req, srv) {
-            if (srv.upgrade(req)) return
+            if (srv.upgrade(req, { data: { refuse: new URL(req.url).searchParams.get('refuse') } })) return
             return new Response('not ws', { status: 400 })
         },
         websocket: {
+            data: {} as SocketData,
             open(ws) {
+                opened++
+                if (ws.data.refuse) {
+                    ws.close(REFUSED_CLOSE_CODE, ws.data.refuse)
+                    return
+                }
                 sockets.add(ws)
             },
             close(ws) {
                 sockets.delete(ws)
             },
             message(ws, raw) {
+                // A refused client is answered nothing, whatever reaches the
+                // server before its close does.
+                if (ws.data.refuse) return
                 const frame = JSON.parse(String(raw)) as RpcRequest & { id: string }
                 const reply = (payload: Record<string, unknown>): void => {
                     ws.send(JSON.stringify({ id: frame.id, ...payload }))
@@ -69,6 +87,7 @@ export const startWsServer = (): WsServerHarness => {
 
     return {
         url: `ws://localhost:${server.port}/`,
+        opened: () => opened,
         authCalls,
         broadcast: payload => sockets.forEach(ws => ws.send(JSON.stringify(payload))),
         killAllSockets: () => sockets.forEach(ws => ws.terminate()),

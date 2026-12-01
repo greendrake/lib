@@ -2,8 +2,7 @@ import { NetworkError } from '@greendrake/util'
 
 // A failure the server answered with: `code` is the response's `error` (and
 // the message), `details` its `error_details` payload (the structured data a
-// handler attaches alongside a code, e.g. the conflicting user's id on
-// OAUTH_ALREADY_LINKED).
+// handler attaches alongside a code, e.g. the id of a conflicting record).
 export class ApiError extends Error {
     readonly code: string
     readonly details?: unknown

@@ -7,7 +7,7 @@ const names = Object.keys(breakpoints) as (keyof typeof breakpoints)[]
 const header = `GENERATED from src/breakpoints.json by scripts/generate.ts — do not edit, regenerate via \`bun run generate\`.
 A breakpoint value is the inclusive upper bound of the viewport range below it:
 "below" matches width <= value; "above" matches width >= value + 1px.
-narrow (600): the content/wide-screen boundary — a viewport is "wide" from 601px up.`
+narrow (600): the widest narrow viewport — a viewport is "wide" from 601px up.`
 
 const comment = header
     .split('\n')

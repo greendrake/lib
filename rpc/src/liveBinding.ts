@@ -71,8 +71,9 @@ export const liveBinding = <PEvents extends PushMapConstraint<PEvents>, PData ex
 
     if (resync) {
         // A return from a drop this binding witnessed, not any connect: the
-        // first `true` after a boot reports the connection the binding was
-        // created for, and there is nothing yet to have missed.
+        // first `true` after the binding is created reports the connection
+        // the binding was created for, and there is nothing yet to have
+        // missed.
         let dropped = false
         releases.push(
             transport.onConnectionChange(connected => {

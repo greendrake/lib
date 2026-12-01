@@ -14,14 +14,14 @@ Here one JSON file generates the breakpoints for both SCSS and TypeScript. The z
 
 ## Trade-offs
 
-- **The breakpoints and layers are the package's own.** There are two breakpoints, at 320px and 600px, and seven z layers. The breakpoints are fixed when the package is generated, and a consumer cannot give the generator other values. A design with other breakpoints has no use for that part of the package.
+- **The breakpoints and layers are the package's own.** There are two breakpoints, at 320px and 600px, and eight z layers. A consumer cannot give the generator other breakpoints, or add or change a layer. A design with other breakpoints or layers has no use for those parts of the package.
 - **Icons are one colour.** An icon is applied as a mask, and a mask has no colour of its own.
 
 ## Overview
 
-- **Breakpoints in two languages.** A stylesheet tests the viewport with a media query, and a script tests it with `matchMedia`. Written by hand in both, the numbers drift apart. So does the boundary: `(max-width: 600px)` and `(min-width: 600px)` both match at exactly 600px. Here one JSON file generates both the SCSS map and a TypeScript module, and both sides apply one rule for the boundary.
-- **Named z-index layers.** `z-index: 100` in one file and `99` in another do not say what was meant to cover what. `z('modal')` and `z('toast')` come from one ordered map.
-- **A mistyped name stops the build.** Sass's `map.get` returns `null` for a key the map lacks, and Sass leaves out a declaration whose value is `null`. The declaration is dropped with no warning. Every lookup here raises an error that lists the known names instead.
+- **Breakpoints in two languages.** One JSON file generates the SCSS map and a TypeScript module, which apply one rule for the boundary.
+- **Named z-index layers.** `z('modal')` and `z('toast')` come from one ordered map.
+- **A mistyped name stops the build.** Every lookup of an unknown name raises an error that lists the known names.
 - **Icons that take the colour of the text.** Each icon is an SVG in a data URI, applied as a mask. The element's background colour paints it, so one icon works in every colour and every theme, and needs no request of its own.
 
 The `@font-face` generator and the mixins are smaller pieces of the same kind: declarations that would otherwise be written again in each stylesheet.
@@ -61,7 +61,7 @@ Every function below that takes a name (`breakpoint`, `z`, `icon-svg`) raises a 
 }
 ```
 
-A breakpoint value is the inclusive upper bound of the viewport range below it: "below" matches `width <= value`, "above" matches `width >= value + 1px`. `narrow` (600) is where a wide screen starts: a viewport is wide from 601px up.
+A breakpoint value is the inclusive upper bound of the viewport range below it: "below" matches `width <= value`, "above" matches `width >= value + 1px`. `narrow` (600) is the widest narrow viewport: a viewport is wide from 601px up. `tooNarrow` (320) is the narrowest phone width in common use: `respond-below('tooNarrow')` matches a viewport of 320px or less, where a 320px-wide element leaves no margin.
 
 Below and above leave a 1px gap. A viewport whose width falls in between, 600.5px say, matches neither. Browsers can report such widths under zoom or display scaling.
 
@@ -88,7 +88,7 @@ window.matchMedia(mediaAbove('narrow')).matches
 
 ## Z layers
 
-- `$z-layers` — `('below': -1, 'base': 0, 'raised': 1, 'spinner': 10, 'sticky': 50, 'modal': 100, 'toast': 200)`.
+- `$z-layers` — `('below': -1, 'base': 0, 'raised': 1, 'spinner': 10, 'sticky': 50, 'nav': 60, 'modal': 100, 'toast': 200)`. `nav` is for a fixed navigation bar: a panel pinned at `sticky` passes beneath it, and a modal covers it.
 - `z($name)` — the value for a name.
 
 ```scss
@@ -147,7 +147,7 @@ Data-URI SVG icons rendered through `mask-image`, so the element's `background-c
 @include kit.use-as-default('Example', Helvetica, Arial, sans-serif);
 ```
 
-The `url()` literals must be written in the font package's own `.scss` file. Vite rebases them relative to that file when the package is consumed from `node_modules`. It does so only when the package is imported by bare specifier: never through a `pkg:` URL, and never with Sass's `NodePackageImporter` registered.
+Write the `url()` literals in the `.scss` file that includes `font-faces`, the one beside the font files. When that file is in a package consumed from `node_modules`, Vite rebases the URLs relative to it. Vite does so only when the package is imported by bare specifier: never through a `pkg:` URL, and never with Sass's `NodePackageImporter` registered.
 
 ## Mixins
 
@@ -158,6 +158,8 @@ The `url()` literals must be written in the font package's own `.scss` file. Vit
 - `apply-props($props)` — emits each `key: value` pair of a map as a declaration.
 - `control-clear` — the × clear button rendered inside a control shaped like a select box, before the chevron. It is an inline-flex box kept at the WCAG 2.2 target-size minimum (24×24, SC 2.5.8). A negative block margin, computed from `var(--line-height-tight, 18px)`, lets the box extend into the control's padding, so that it does not make the control taller. The glyph size is `var(--control-clear-font-size, 18px)`. Opacity is 0.5, and 1 on hover.
 - `control-chevron($point: down)` — a chevron for a dropdown or a drill-down item, built from two borders, so it needs no icon: 7×7px, `currentColor`, opacity 0.6, rotated with `transform`. `$point: right` rotates it to point right.
+- `frosted` — a translucent surface that blurs what lies beneath it: `var(--form-background)` mixed with transparency at `var(--frosted-opacity, 70%)`, over `backdrop-filter: blur(var(--frosted-blur, 16px)) saturate(var(--frosted-saturate, 180%))`. Content scrolling under a bar stays in view without competing with what the bar holds. Every frosted surface is the same, so three optional custom properties set them all at once. `--frosted-opacity` is how much of the tint covers what lies beneath: the more of it, the more legible the surface's own content. `--frosted-blur` (a length) is how far that is blurred, and `--frosted-saturate` (a percentage) how much its colour is lifted. The app defines `--form-background`, which has to be a colour: `color-mix()` takes no gradient.
+- `floating-panel` — `frosted`, plus a 1px edge of `var(--font-color)` at 12% and a soft drop shadow: for a bar or card that floats over the content. The app defines `--font-color`, which goes into `color-mix()` too and so has to be a colour.
 - `img-spinner($size: 24px)` — a centred spinner `::before` on an `img` container. It requires global `spinner` keyframes and the `--spinner-color`/`--spinner-side-color` custom properties. The app provides all three.
 - `column-filled-by-last` — a flex column whose last child takes the room the others leave (`flex: 1`). The last child can shrink below its content, so that it can scroll that content itself (`min-height: 0`). The column has `min-height: 0` too, so that it can be the last child of another such column.
 - `hover-grow` — scales the element 1.2× under the pointer, with a 0.3 s `transform` transition. It raises the element to `z-index: 1` while grown, and drops it back only once the shrink has finished. The element must take part in stacking: positioned, or a flex/grid item.

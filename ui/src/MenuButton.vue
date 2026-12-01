@@ -11,16 +11,40 @@ const popperOptions = { modifiers: [{ name: 'computeStyles', options: { gpuAccel
 // The body, or the element filling the screen while one does, outside which nothing
 // shows: a menu opened in a fullscreen video player, say. Asked on every show.
 const appendTo = () => document.fullscreenElement ?? document.body
+
+// Whether the trigger sits in fixed chrome — a bottom bar — which keeps its place
+// while the page scrolls under it. The menu then keeps with it, positioned against
+// the viewport as the trigger is (Popper's fixed strategy): placed against the
+// page, it would scroll away from the bar it opened from, over content it is
+// not part of.
+const inFixedChrome = (element: Element): boolean => {
+    for (let e: Element | null = element; e; e = e.parentElement) {
+        if (getComputedStyle(e).position === 'fixed') return true
+    }
+    return false
+}
+
+// What the menu is placed against: its trigger, unless an element around it is
+// marked data-menu-anchor — a bar whose cell holds the trigger, say. The menu
+// then lines up with that element's edges, not the button's, while keeping to
+// the trigger's height: it still opens right at the trigger, so the pointer
+// crosses no gap on its way into the menu. Null leaves tippy on the trigger.
+const anchoredRect = (trigger: Element): (() => DOMRect) | null => {
+    const anchor = trigger.closest('[data-menu-anchor]')
+    if (!anchor) return null
+    return () => {
+        const at = trigger.getBoundingClientRect()
+        const along = anchor.getBoundingClientRect()
+        return new DOMRect(along.left, at.top, along.width, at.height)
+    }
+}
 </script>
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { Tippy } from 'vue-tippy'
 
-interface TippyInstance {
-    popper: HTMLElement
-    reference: Element
-    hide: () => void
-}
+// tippy's instance, as the component hands it to its hooks.
+type TippyInstance = Parameters<NonNullable<InstanceType<typeof Tippy>['$props']['onShow']>>[0]
 
 const props = withDefaults(
     defineProps<{
@@ -33,8 +57,8 @@ const props = withDefaults(
         boxClass?: string
         offset?: [number, number]
         // Pin the popper's width to the trigger element's measured width on
-        // each open. Useful when the trigger is a styled box (e.g. AuthButton)
-        // and the menu should sit flush under it.
+        // each open. Useful when the trigger is a styled box and the menu
+        // should sit flush under it.
         matchTriggerWidth?: boolean
     }>(),
     {
@@ -64,6 +88,12 @@ const onHide = (): void => {
 
 const onShow = (instance: TippyInstance) => {
     open.value = true
+    // Asked on every show, before the popper is placed: the same menu can sit
+    // in the page at one time and in a fixed bar at another.
+    instance.setProps({
+        popperOptions: { ...popperOptions, strategy: inFixedChrome(instance.reference) ? 'fixed' : 'absolute' },
+        getReferenceClientRect: anchoredRect(instance.reference)
+    })
     if (!props.matchTriggerWidth) return
     // The HMenu theme applies min-width: 100px to tippy-box, which would
     // override a narrower trigger. Set both width and min-width on the box so

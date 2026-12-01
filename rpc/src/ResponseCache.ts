@@ -16,18 +16,16 @@ export interface CacheLookup {
 }
 
 // In-memory TTL response cache keyed by scope + method + args. Only for
-// stateless, platform-static reads — never per-user data that mutates
-// in-session.
+// reads of static data that is the same for every caller.
 export class ResponseCache {
     readonly #config: CacheConfig
     readonly #scope: (() => string | undefined) | undefined
     readonly #entries = new Map<string, CacheEntry>()
 
     // `scope` names the request property that is not an argument yet decides
-    // what comes back — the caller's UI language, which every server-resolved
-    // label in a response is written in. Answers from different scopes are
-    // different answers and are kept apart, so switching back to a language
-    // already read costs no round trip.
+    // what comes back, such as the caller's locale, when the server answers
+    // in it. Answers from different scopes are different answers and are kept
+    // apart, so switching back to a scope already read costs no round trip.
     constructor(config: CacheConfig, scope?: () => string | undefined) {
         this.#config = config
         this.#scope = scope
@@ -80,8 +78,8 @@ export class ResponseCache {
     }
 
     // Drop everything. For the change that invalidates the whole cache at once
-    // rather than one endpoint's worth: the session identity, which every
-    // audience-dependent read here was answered under.
+    // rather than one endpoint's worth, such as a change of the caller's
+    // identity, which changes every read that depends on who asks.
     clear(): void {
         this.#entries.clear()
     }
