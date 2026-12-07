@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { verify } from 'node:crypto'
 import { ApiResponseError, createAppStoreConnect, includedBy, toManyIds, toOneId, type AppStoreConnect, type ScmGitReference } from '../src/main'
 import { recordingFetch } from '@greendrake/util/testing'
-import { BETA_DETAIL, NOW, clientOver, collection, jsonOf, key, resource, routed, testerBuilds } from './fake'
+import { BETA_DETAIL, NOW, clientOver, collection, jsonOf, key, resource, routed, runBuilds, testerBuilds } from './fake'
 
 const decode = (segment: string): unknown => JSON.parse(Buffer.from(segment, 'base64url').toString())
 
@@ -426,7 +426,7 @@ const REQUESTS: [string, (client: AppStoreConnect) => Promise<unknown>, string, 
     ['listCiBuildRuns', c => c.listCiBuildRuns('w1'), 'GET', '/v1/ciWorkflows/w1/buildRuns', { ...LIMIT, ...RUNS }, null],
     ['listCiBuildRuns, the newest few', c => c.listCiBuildRuns('w1', 5), 'GET', '/v1/ciWorkflows/w1/buildRuns', { limit: '5', ...RUNS }, null],
     ['listCiBuildActions', c => c.listCiBuildActions('r1'), 'GET', '/v1/ciBuildRuns/r1/actions', LIMIT, null],
-    ['listCiBuildRunBuilds', c => c.listCiBuildRunBuilds('r1'), 'GET', '/v1/ciBuildRuns/r1/builds', { ...LIMIT, ...TESTER_BUILDS }, null]
+    ['listCiBuildRunBuilds', c => c.listCiBuildRunBuilds('r1'), 'GET', '/v1/ciBuildRuns/r1/builds', LIMIT, null]
 ]
 
 describe('requests', () => {
@@ -605,23 +605,61 @@ describe('answers', () => {
         ])
     })
 
-    test("a run's builds are answered as an app's are", async () => {
-        const { fetch } = routed({
-            'GET /v1/ciBuildRuns/r1/builds': testerBuilds({
-                id: 'b2',
-                attributes: { version: '12' },
+    test("a run's builds are read by id from /v1/builds, and answered as an app's are", async () => {
+        const uploaded = [
+            {
+                id: 'b3',
+                attributes: { version: '13' },
                 train: '1.2',
                 whatToTest: { 'en-US': 'Try the new build' }
-            })
+            },
+            {
+                id: 'b2',
+                attributes: { version: '12' },
+                train: '1.2'
+            }
+        ]
+        const { fetch, requests: sent } = routed({
+            'GET /v1/ciBuildRuns/r1/builds': runBuilds(...uploaded),
+            'GET /v1/builds': testerBuilds(...uploaded)
         })
         expect((await clientOver(fetch).listCiBuildRunBuilds('r1')).map(testerView)).toEqual([
+            {
+                id: 'b3',
+                train: '1.2',
+                betaDetail: BETA_DETAIL,
+                whatToTest: { 'en-US': 'Try the new build' }
+            },
             {
                 id: 'b2',
                 train: '1.2',
                 betaDetail: BETA_DETAIL,
-                whatToTest: { 'en-US': 'Try the new build' }
+                whatToTest: {}
             }
         ])
+        expect(sent.map(s => Object.fromEntries(new URL(s.url).searchParams))).toEqual([
+            LIMIT,
+            {
+                ...LIMIT,
+                ...TESTER_BUILDS,
+                'filter[id]': 'b3,b2'
+            }
+        ])
+    })
+
+    test('a run that uploaded nothing answers no builds, after one request', async () => {
+        const { fetch, requests: sent } = routed({ 'GET /v1/ciBuildRuns/r1/builds': runBuilds() })
+        expect(await clientOver(fetch).listCiBuildRunBuilds('r1')).toEqual([])
+        expect(sent).toHaveLength(1)
+    })
+
+    test('a build of the run that /v1/builds leaves out throws', async () => {
+        const build = { id: 'b3', attributes: { version: '13' } }
+        const { fetch } = routed({
+            'GET /v1/ciBuildRuns/r1/builds': runBuilds(build, { id: 'b2', attributes: { version: '12' } }),
+            'GET /v1/builds': testerBuilds(build)
+        })
+        await expect(clientOver(fetch).listCiBuildRunBuilds('r1')).rejects.toThrow('/v1/builds answers no build b2 of run r1')
     })
 
     test('a build answered without its beta detail throws', async () => {

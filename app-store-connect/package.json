@@ -1,6 +1,6 @@
 {
     "name": "@greendrake/app-store-connect",
-    "version": "0.3.0",
+    "version": "0.3.1",
     "description": "App Store Connect API client for bun: signing assets, builds and TestFlight with each build's beta detail and What to Test, App Store versions and their localizations, review submissions and Xcode Cloud runs, plus general calls for any other JSON endpoint",
     "license": "MIT",
     "author": "Eugene Greendrake <eugene@greendrake.nz>",

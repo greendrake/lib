@@ -495,8 +495,19 @@ const endpoints = ({ request, list, getOrAbsent }: Transport) => {
         // actions failed.
         listCiBuildActions: async (runKey: string) => (await list<CiBuildAction>(`/v1/ciBuildRuns/${runKey}/actions`)).data,
 
-        // The builds a run uploaded, as listBuilds answers a build.
-        listCiBuildRunBuilds: (runKey: string) => testerBuilds(`/v1/ciBuildRuns/${runKey}/builds`)
+        // The builds a run uploaded, as listBuilds answers a build. The run's
+        // own path names them, but answers an `include` with each build's
+        // relationship ids and none of the resources they point at, so the
+        // builds are read again from /v1/builds by id. A build of the run
+        // that /v1/builds leaves out throws.
+        listCiBuildRunBuilds: async (runKey: string) => {
+            const ids = (await list<Build>(`/v1/ciBuildRuns/${runKey}/builds`)).data.map(build => build.id)
+            if (ids.length === 0) return []
+            const builds = await testerBuilds('/v1/builds', { 'filter[id]': ids.join(',') })
+            const missing = ids.filter(id => !builds.some(build => build.id === id))
+            if (missing.length) throw new Error(`/v1/builds answers no build ${missing.join(', ')} of run ${runKey}`)
+            return builds
+        }
     }
 }
 

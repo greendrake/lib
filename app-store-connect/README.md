@@ -204,4 +204,6 @@ for (const report of reports) {
 
 **A run is found among the newest.** A run carries the commit it built (`sourceCommit.commitSha`) and the branch or tag (`sourceBranchOrTag`). A workflow's runs sort by number, but no query filters them by commit or by tag. One commit can be built by a branch run and by a tag run alike, so a caller that pushed a tag matches its run by the tag.
 
+**A run's builds come without their related resources.** `/v1/ciBuildRuns/{id}/builds` honours an `include` only by filling in the relationship ids, and its `included` stays empty. So `listCiBuildRunBuilds` takes the build ids from there and reads the builds themselves from `/v1/builds`. That is one more request whenever the run uploaded a build.
+
 **An included to-many relationship is capped.** A collection that includes a to-many relationship's related resources links at most `limit[<relationship>]` of them per resource, 50 at most, and leaves out the rest without saying so. The relationship's `meta.paging.limit` reports the cap applied. Its `meta.paging.total` cannot be relied on: Apple has answered 0 for relationships that link resources.

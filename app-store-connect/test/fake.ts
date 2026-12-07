@@ -58,6 +58,10 @@ export const testerBuilds = (...builds: TesterBuild[]) =>
         builds.flatMap(({ id, train, whatToTest = {} }) => [...(train === undefined ? [] : [resource('preReleaseVersions', `train-${id}`, { version: train, platform: 'IOS' })]), resource('buildBetaDetails', id, BETA_DETAIL), ...Object.entries(whatToTest).map(([locale, whatsNew]) => resource('betaBuildLocalizations', `${id}-${locale}`, { locale, whatsNew }))])
     )
 
+// A run's builds as `/v1/ciBuildRuns/{id}/builds` answers an `include`: each
+// one's companions linked, and none included.
+export const runBuilds = (...builds: TesterBuild[]) => ({ ...testerBuilds(...builds), included: [] })
+
 // In whole seconds, as the JWT's claims are.
 export const NOW = Date.UTC(2026, 10, 6, 12)
 
