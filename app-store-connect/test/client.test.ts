@@ -653,13 +653,13 @@ describe('answers', () => {
         expect(sent).toHaveLength(1)
     })
 
-    test('a build of the run that /v1/builds leaves out throws', async () => {
-        const build = { id: 'b3', attributes: { version: '13' } }
-        const { fetch } = routed({
-            'GET /v1/ciBuildRuns/r1/builds': runBuilds(build, { id: 'b2', attributes: { version: '12' } }),
-            'GET /v1/builds': testerBuilds(build)
+    test('a build the run names while it is still being uploaded, which /v1/builds does not serve yet, is not answered yet', async () => {
+        const { fetch, requests: sent } = routed({
+            'GET /v1/ciBuildRuns/r1/builds': runBuilds({ id: 'b4', attributes: { version: '14' } }),
+            'GET /v1/builds': testerBuilds()
         })
-        await expect(clientOver(fetch).listCiBuildRunBuilds('r1')).rejects.toThrow('/v1/builds answers no build b2 of run r1')
+        expect(await clientOver(fetch).listCiBuildRunBuilds('r1')).toEqual([])
+        expect(new URL(sent[1]?.url ?? '').searchParams.get('filter[id]')).toBe('b4')
     })
 
     test('a build answered without its beta detail throws', async () => {
